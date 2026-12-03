@@ -1,0 +1,26 @@
+# 构建产物与中间文件，不入库
+3D/build/
+3D/*.exe
+3D/shots/
+3D/*.pid
+*.obj
+*.bmp
+
+# 本机环境引导器与安装状态
+.env-setup/
+
+# 生成的模型与预览（由脚本可复现）
+map3d/miramar.obj
+map3d/miramar.mtl
+map3d/miramar_tex.png
+map3d/meta.json
+map3d/preview_*.png
+map3d/compare.png
+map3d/check_boxes.png
+
+# 场景运行时配置（从样例复制）
+3D/scene.ini
+
+# 编辑器/系统
+Thumbs.db
+.DS_Store
