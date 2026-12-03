@@ -44,12 +44,15 @@
     ├── PhysxPUBGMock.exe         桌面叠层（产物）
     ├── start_launcher.cmd        双击即可（带参数模板）
     ├── start_overlay.cmd         双击即可（带参数模板）
-    ├── build.cmd                 编译脚本（不依赖 vcvars）
+    ├── build.cmd                 编译脚本（自动探测 MSVC/SDK）
+    ├── scene.ini.example         场景配置样例（复制为 scene.ini 生效）
     │
     ├── core\                     全部源码
     │   ├── mock\
-    │   │   ├── Aurora.h          ★ 极光天空
+    │   │   ├── Aurora.h          ★ 极光天空 + 预设
     │   │   ├── MockScene.h       ★ 合成场景（房间 / 四柱 / 斜撑 / 瓷砖 / 地形）
+    │   │   ├── SceneConfig.h      ★ 场景参数外置（scene.ini）
+    │   │   ├── SceneLoader.h     ★ 两个 main 共用的加载逻辑
     │   │   ├── HoloOverlay.h     渲染器（深度预通道 + 特征边 + GDI 文字）
     │   │   ├── MockRender.h      32 位预乘 alpha 画布 + 分层窗口
     │   │   ├── ViewOrbit.h       轨道相机（拖拽转视角）
@@ -75,15 +78,27 @@
 ## 构建
 
 ```
-cd /d E:\workaddress\31\3D
+cd /d E:\new-address\3-3D模型\3D
 build.cmd            编译两个目标
 build.cmd aurora     只编启动动画
 build.cmd mock       只编桌面叠层
 ```
 
-不依赖 `vcvars64.bat`（它会调 `reg.exe`，被本机策略拦），编译脚本里直接写死 `INCLUDE` / `LIB`。
+`build.cmd` 自动探测 VS2022 BuildTools/Community/Enterprise 的最新 MSVC 工具集
+与 Windows SDK 最高版本；也可用环境变量 `MSVC` / `SDKI` / `SDKL` 手动覆盖路径。
 
-需要：MSVC 14.44.35207 + Windows SDK 10.0.26100.0。换机器要改 `build.cmd` 顶部那三行路径。
+需要：MSVC（14.44+）+ Windows SDK 10.0.26100。
+
+## 场景配置（可选）
+
+复制 `3D\scene.ini.example` 为同目录 `scene.ini`，可在不改源码、不重编译的情况下
+调整房间中心、架空高度、柱位/柱粗/梁粗、柱底/斜撑落点、地砖格数与砖缝。缺省值
+与内置演示场景一致；删除 `scene.ini` 即回落到默认。
+
+## 天空预设
+
+启动动画支持 `--sky` 选背景气氛：`aurora`（默认绿极光）、`aurora-red`（红极光）、
+`dusk`（紫橙黄昏）、`starfield`（纯星空）、`overcast`（灰冷阴天）。
 
 ---
 
@@ -93,6 +108,11 @@ build.cmd mock       只编桌面叠层
 - 地板铺 **5×5 瓷地板砖**，砖缝 2cm，缝里露出楼板
 - 新增**极光天空**：按真实极光发射谱线配色（557.7nm 黄绿 / 427.8nm 蓝紫 / 630nm 品红），双层帘幕 + 竖直丝缕 + 星点
 - 新增**启动动画**外壳：推近入场 → 缓慢环绕 → 淡出，全屏不透明，可跳过
+- **场景分色**：木构件（柱/梁/撑）、瓷砖、墙体、动态、地形分别配色，图例随 HUD 显示
+- **天空预设**：绿极光 / 红极光 / 黄昏 / 星空 / 阴天五种，`--sky` 切换
+- **配置外置**：场景尺寸/柱位/砖数等抽到 `scene.ini`，改场景不必重编译
+- **关键帧轨道相机**：入场相机走 Catmull-Rom 关键帧插值；多屏时落到光标所在显示器，竖屏自动收窄水平 fov
+- **编译脚本自动探测** MSVC 与 SDK 版本，支持环境变量覆盖
 
 ---
 
