@@ -20,6 +20,10 @@ map3d/check_boxes.png
 
 # 场景运行时配置（从样例复制）
 3D/scene.ini
+3D/launcher.ini
+
+# 发布暂存目录（由打包流程生成）
+release/
 
 # 编辑器/系统
 Thumbs.db

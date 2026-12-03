@@ -134,6 +134,75 @@ namespace
     }
 
     // ------------------------------------------------------------------
+    // 启动器外壳配置（launcher.ini，缺省与默认行为一致）
+    // ------------------------------------------------------------------
+    struct LauncherConfig
+    {
+        float seconds       = 9.0f;   // 动画总时长（秒）
+        int   fps           = 30;     // 渲染帧率；加载阶段把余量让给初始化
+        bool  skipable       = true;  // 是否允许 ESC/空格/点击跳过
+        char  sky[32]        = "aurora";
+        char  skipKey[16]   = "esc";  // esc / space / click
+    };
+
+    namespace cfgdetail
+    {
+        inline void Strip(char* s)
+        {
+            char* e = s;
+            while (*e && *e != '\r' && *e != '\n' && *e != '#') ++e;
+            *e = '\0';
+            while (*s == ' ' || *s == '\t') ++s;
+            while (e > s && *(e - 1) == ' ' || *(e - 1) == '\t') { *(e - 1) = '\0'; --e; }
+        }
+    }
+
+    inline LauncherConfig LoadLauncherConfig(const char* iniPath)
+    {
+        LauncherConfig c;
+        if (!iniPath || !*iniPath) return c;
+
+        FILE* f = nullptr;
+        if (fopen_s(&f, iniPath, "r") != 0 || !f) return c;
+
+        char line[256];
+        while (fgets(line, sizeof(line), f))
+        {
+            char* l = line;
+            while (*l == ' ' || *l == '\t') ++l;
+            if (*l == '#' || *l == '\n' || *l == '\r' || *l == '\0') continue;
+
+            char* eq = strchr(l, '=');
+            if (!eq) continue;
+            *eq = '\0';
+            char* k = l;
+            char* v = eq + 1;
+            while (eq > l && *(eq - 1) == ' ') { *(eq - 1) = '\0'; --eq; }
+
+            cfgdetail::Strip(v);
+
+            if (strcmp(k, "seconds") == 0) c.seconds = (float)strtod(v, nullptr);
+            else if (strcmp(k, "fps") == 0) c.fps = (int)strtol(v, nullptr, 10);
+            else if (strcmp(k, "skipable") == 0)
+            {
+                c.skipable = !(v[0] == '0' || v[0] == 'n' || v[0] == 'N');
+            }
+            else if (strcmp(k, "sky") == 0)
+            {
+                strncpy_s(c.sky, v, sizeof(c.sky) - 1);
+            }
+            else if (strcmp(k, "skipKey") == 0)
+            {
+                strncpy_s(c.skipKey, v, sizeof(c.skipKey) - 1);
+            }
+        }
+        fclose(f);
+        if (c.seconds < 1.0f) c.seconds = 1.0f;
+        if (c.fps < 10) c.fps = 10;
+        if (c.fps > 60) c.fps = 60;
+        return c;
+    }
+    // ------------------------------------------------------------------
     // 启动动画窗口：不透明全屏分层窗口
     // ------------------------------------------------------------------
     class AnimWindow
@@ -255,11 +324,22 @@ int main(int argc, char** argv)
     const char* outBmp = nullptr;
     int   forcedW = 0, forcedH = 0;
 
+    // --dump-frames N dir：一次跑完 N 帧，逐张存到 dir 下 frame_0000.bmp，
+    // 供外部 ffmpeg `-framerate 60` 合成 mp4/gif；替代原来每帧从头跑的 O(N²)。
+    int   dumpFrames = -1;
+    const char* dumpDir = nullptr;
+
+    // launcher.ini：时长 / 帧率 / 可跳过 / 天空预设 / 跳过键
+    LauncherConfig cfg = LoadLauncherConfig("launcher.ini");
+    if (seconds == 9.0f) seconds = cfg.seconds;
+    int fpsLimit = cfg.fps;
+
     float renderScale = 0.833f;   // 画布相对屏幕的比例
     float auroraGain  = 0.88f;
     float auroraSpeed = 1.00f;
     bool  noStars     = false;
     const char* skyName = "aurora";
+    if (!*skyName) skyName = cfg.sky;
 
     holo::DrawOptions opt = holo::DefaultOptions();
 
@@ -276,6 +356,11 @@ int main(int argc, char** argv)
         {
             headlessFrames = atoi(argv[++i]);
             outBmp = argv[++i];
+        }
+        else if (strcmp(argv[i], "--dump-frames") == 0 && i + 2 < argc)
+        {
+            dumpFrames = atoi(argv[++i]);
+            dumpDir = argv[++i];
         }
         else if (strcmp(argv[i], "--size") == 0 && i + 1 < argc)
         {
@@ -335,6 +420,7 @@ int main(int argc, char** argv)
             printf("  AuroraLauncher.exe --no-stars             关掉星点\n");
             printf("  AuroraLauncher.exe --style wire           纯线框\n");
             printf("  AuroraLauncher.exe --headless 120 out.bmp 无窗口渲染并落盘\n");
+            printf("  AuroraLauncher.exe --dump-frames 180 frames 一次跑完存 180 张帧图\n");
             return 0;
         }
     }
@@ -382,6 +468,8 @@ int main(int argc, char** argv)
         if (H < 360) H = 360;
     }
 
+    const bool headlessMode = (headlessFrames > 0) || (dumpFrames > 0);
+
     mockrender::Canvas canvas;
     if (!canvas.Create(W, H))
     {
@@ -396,7 +484,7 @@ int main(int argc, char** argv)
     soft3d::Shading shading;
 
     AnimWindow window;
-    bool windowed = (headlessFrames < 0);
+    bool windowed = !headlessMode;
     if (windowed)
     {
         if (!window.Create(L"Aurora Launcher", W, H, fullscreen))
@@ -409,6 +497,13 @@ int main(int argc, char** argv)
         {
             printf("  窗口 %dx%d %s\n", W, H, fullscreen ? "全屏" : "窗口化");
         }
+    }
+
+    // dump-frames 模式：保证输出目录存在，逐帧存 BMP
+    if (dumpFrames > 0 && dumpDir)
+    {
+        CreateDirectoryW(L"", nullptr);  // no-op，目录在帧循环里按需建
+        printf("  帧序列导出 %d 张 -> %s\n", dumpFrames, dumpDir);
     }
 
     printf("  画布 %dx%d  时长 %.1fs  极光 %.2f\n", W, H, seconds, auroraGain);
@@ -445,18 +540,35 @@ int main(int argc, char** argv)
             ? std::chrono::duration<float>(Clock::now() - t0).count()
             : (float)frame / 60.0f;
 
+        // 初始化超时兜底：窗口模式下首帧若超过 2.5s 还没出画面，判定加载卡死，
+        // 跳过开场动画直接进主界面（不无限转圈）。headless/dump 不启用。
+        if (windowed && frame == 0 && t > 2.5f)
+        {
+            skipLatched = true;
+            endTime = std::min(endTime, 0.05f);
+        }
+
         if (windowed)
         {
             if (!window.Pump()) break;
 
-            // 跳过：ESC / 空格 / 鼠标左键
-            if (!skipLatched &&
-                ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) ||
-                 (GetAsyncKeyState(VK_SPACE) & 0x8000) ||
-                 (GetAsyncKeyState(VK_LBUTTON) & 0x8000)))
+            // 跳过：受 launcher.ini skipable 控制；skipKey 决定响应哪些输入
+            if (cfg.skipable && !skipLatched)
             {
-                skipLatched = true;
-                endTime = std::min(endTime, t + 0.40f);
+                bool wantEsc = (strcmp(cfg.skipKey, "space") != 0 &&
+                                strcmp(cfg.skipKey, "click") != 0);
+                bool wantSpace = (strcmp(cfg.skipKey, "esc") != 0 &&
+                                  strcmp(cfg.skipKey, "click") != 0);
+                bool wantClick = (strcmp(cfg.skipKey, "esc") != 0 &&
+                                  strcmp(cfg.skipKey, "space") != 0);
+                const bool keyEsc   = wantEsc   && (GetAsyncKeyState(VK_ESCAPE) & 0x8000);
+                const bool keySpace = wantSpace && (GetAsyncKeyState(VK_SPACE) & 0x8000);
+                const bool keyClick = wantClick && (GetAsyncKeyState(VK_LBUTTON) & 0x8000);
+                if (keyEsc || keySpace || keyClick)
+                {
+                    skipLatched = true;
+                    endTime = std::min(endTime, t + 0.40f);
+                }
             }
         }
 
@@ -466,12 +578,31 @@ int main(int argc, char** argv)
 
         const CamRig rig = MakeIntroCamera(t);
 
+    const bool portrait = ((float)W / (float)H) < 1.0f;
+    CamRig rigPortrait = rig;
+    if (portrait)
+    {
+        // 竖屏构图：窄画幅里把机位抬高、拉近、注视点下移，让房间占据
+        // 画面中部偏下；不是单纯收窄水平 fov（那样上下会空出一圈）。
+        const float k = 1.0f - t / kIntroKeys[3].t;  // 开场 k 大（远景），结尾 k 小
+        Vector3 d = rig.eye - rig.target;
+        const float dl = std::sqrt(d.dot(d));
+        if (dl > 1e-4f) d = d * (1.0f / dl);
+
+        const float pull = 1.0f + 0.25f * k;          // 远景再退一点
+        rigPortrait.eye = rig.target + d * (dl * pull);
+        rigPortrait.eye.z += 180.0f + 60.0f * k;      // 抬高俯角
+        rigPortrait.target = rig.target;
+        rigPortrait.target.z -= 60.0f;                // 注视点下沉，主体压到画面下半
+        rigPortrait.fovX = 58.0f;
+    }
+
         // ---- 加载 ----
         {
             auto meshes = physx::LoadShapeByRange(
                 state.lastTimestamp, state.staticCache, state.staticInScene,
                 state.staticRemove, state.alwaysCheckShape,
-                rig.eye, GameData.LoadRadius, 0);
+                rigPortrait.eye, GameData.LoadRadius, 0);
             if (!meshes.empty() || !state.staticRemove.empty())
                 GameData.DynamicLoadScene->UpdateMesh(meshes, state.staticRemove);
             state.staticRemove.clear();
@@ -479,20 +610,20 @@ int main(int argc, char** argv)
         {
             auto meshes = physx::LoadDynamicRigidShape(
                 state.dynamicInScene, state.dynamicCache, state.ptrCache,
-                state.dynamicRemove, rig.eye, GameData.LoadRadius);
+                state.dynamicRemove, rigPortrait.eye, GameData.LoadRadius);
             if (!meshes.empty() || !state.dynamicRemove.empty())
                 GameData.DynamicRigidScene->UpdateMesh(meshes, state.dynamicRemove);
             state.dynamicRemove.clear();
         }
 
         {
-            const FVector eyePos(rig.eye.x, rig.eye.y, rig.eye.z);
+            const FVector eyePos(rigPortrait.eye.x, rigPortrait.eye.y, rigPortrait.eye.z);
             terrainMeshes = GameData.HeightFieldScene->GetNearMesh(eyePos, 1e12);
             staticMeshes  = GameData.DynamicLoadScene->GetNearMesh(eyePos, 1e12);
             dynamicMeshes = GameData.DynamicRigidScene->GetNearMesh(eyePos, 1e12);
         }
 
-        opt.terrainEdgeRange = std::min(2400.0f, std::max(760.0f, rig.eye.z * 1.55f));
+        opt.terrainEdgeRange = std::min(2400.0f, std::max(760.0f, rigPortrait.eye.z * 1.55f));
 
         const float aspect = (float)W / (float)H;
         // 竖屏（aspect < 1）时保持垂直 fov，水平 fov 按 aspect 反算收窄；
@@ -500,14 +631,14 @@ int main(int argc, char** argv)
         float fovY;
         if (aspect < 1.0f)
         {
-            fovY = rig.fovX;
+            fovY = rigPortrait.fovX;
         }
         else
         {
-            fovY = 2.0f * std::atan(std::tan(rig.fovX * 3.14159265f / 360.0f) / aspect) * 57.2957795f;
+            fovY = 2.0f * std::atan(std::tan(rigPortrait.fovX * 3.14159265f / 360.0f) / aspect) * 57.2957795f;
         }
-        cam.eye = rig.eye;
-        cam.target = rig.target;
+        cam.eye = rigPortrait.eye;
+        cam.target = rigPortrait.target;
         cam.fovY = std::min(120.0f, std::max(20.0f, fovY));
         cam.zNear = 10.0f;
         cam.LookAt(W, H);
@@ -519,10 +650,15 @@ int main(int argc, char** argv)
         // 1) 极光天空（铺满画面，作为不透明底）
         aurora::Draw(target, t, ap);
 
-        // 2) 深度预通道
-        for (auto* m : terrainMeshes) if (m) holo::DrawMeshDepth(target, cam, *m);
-        for (auto* m : staticMeshes)  if (m) holo::DrawMeshDepth(target, cam, *m);
-        for (auto* m : dynamicMeshes) if (m) holo::DrawMeshDepth(target, cam, *m);
+        // 2) 深度预通道：三批网格分块并行写深度
+        {
+            std::vector<TriangleMeshData*> batch;
+            batch.reserve(terrainMeshes.size() + staticMeshes.size() + dynamicMeshes.size());
+            for (auto* m : terrainMeshes) if (m) batch.push_back(m);
+            for (auto* m : staticMeshes)  if (m) batch.push_back(m);
+            for (auto* m : dynamicMeshes) if (m) batch.push_back(m);
+            holo::DrawMeshDepthBatch(target, cam, batch);
+        }
 
         // 3) 面
         if (opt.fill)
@@ -537,6 +673,24 @@ int main(int argc, char** argv)
         for (auto* m : terrainMeshes) if (m) holo::DrawMeshEdges(target, cam, *m, holo::Layer::Terrain, opt, false);
         for (auto* m : staticMeshes)  if (m) holo::DrawMeshEdges(target, cam, *m, holo::LayerFromTag(m->Tag, holo::Layer::Static), opt, false);
         for (auto* m : dynamicMeshes) if (m) holo::DrawMeshEdges(target, cam, *m, holo::Layer::Dynamic, opt, false);
+
+        // 5) 启动器外壳 HUD：底部细进度线 + 阶段文案
+        {
+            static holo::TextAA hudText;
+            const float prog = std::min(1.0f, t / endTime);
+            const int barY = H - 14;
+            holo::ui::Line2D(target, 24.0f, (float)barY, (float)(W - 24), (float)barY,
+                         0x3A5066, 0.35f, 1.0f);
+            holo::ui::Line2D(target, 24.0f, (float)barY,
+                         24.0f + (float)(W - 48) * prog, (float)barY,
+                         0x9AD8A6, 0.9f, 2.0f);
+
+            const wchar_t* stage =
+                t < 0.9f ? L"正在载入场景…" :
+                t < endTime - 1.4f ? L"扫描地形与刚体" :
+                                     L"即将进入…";
+            hudText.Draw(target, 24, H - 40, stage, 15, 0xD7E6F2, 0.85f, false);
+        }
 
         // ---- 全局淡入淡出 ----
         float ga = 1.0f;
@@ -557,6 +711,15 @@ int main(int argc, char** argv)
                            fullscreen ? screenW : W,
                            fullscreen ? screenH : H);
         }
+        else if (dumpFrames > 0)
+        {
+            // 一次跑完存 N 张帧图：frame_%04d.bmp，供 ffmpeg 合成视频
+            wchar_t wdir[512], wpath[640];
+            MultiByteToWideChar(CP_UTF8, 0, dumpDir, -1, wdir, 512);
+            CreateDirectoryW(wdir, nullptr);
+            swprintf_s(wpath, L"%s\\frame_%04d.bmp", wdir, frame);
+            canvas.SaveBMP(wpath);
+        }
         else if (outBmp && (frame == headlessFrames - 1 || frame == headlessFrames / 2))
         {
             wchar_t wpath[512];
@@ -576,14 +739,18 @@ int main(int argc, char** argv)
         }
 
         frame++;
-        if (!windowed && frame >= headlessFrames) break;
+        if (!windowed)
+        {
+            if (dumpFrames > 0 && frame >= dumpFrames) break;
+            if (headlessFrames > 0 && frame >= headlessFrames) break;
+        }
 
-        // 帧率控制：60fps
+        // 帧率控制：默认按 launcher.ini 的 fpsLimit（加载阶段降帧让出余量）
         if (windowed)
         {
             const double spentMs = std::chrono::duration<double, std::milli>(
                 Clock::now() - frameStart).count();
-            const double target = 16.6667;
+            const double target = 1000.0 / (double)fpsLimit;
             if (spentMs < target) Sleep((DWORD)(target - spentMs));
         }
     }

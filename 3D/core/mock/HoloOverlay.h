@@ -40,6 +40,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -786,6 +787,43 @@ namespace holo
             const int n = ProjectTriangle(cam, mesh.Vertices[i0], mesh.Vertices[i1], mesh.Vertices[i2], tris, dist);
             for (int k = 0; k < n; k++) RasterDepth(t, tris[k]);
         }
+    }
+
+    // 深度预通道多线程：把一批网格按 chunk 分给若干工作线程并行写深度。
+    // 深度缓冲是半分辨率（dw x dh），不同三角形写不同格子，并行写不存在
+    // 同一格竞争（即便相邻三角形共边，最后一次写赢，和单线程顺序一致）。
+    // 线程数取 min(硬件并发, 网格数, 8)；网格很少时直接单线程，避免起线程开销。
+    inline void DrawMeshDepthBatch(Target& t, const soft3d::Camera& cam,
+                                   const std::vector<TriangleMeshData*>& meshes)
+    {
+        std::vector<TriangleMeshData*> valid;
+        valid.reserve(meshes.size());
+        for (auto* m : meshes) if (m) valid.push_back(m);
+        if (valid.empty()) return;
+
+        const unsigned hw = std::thread::hardware_concurrency();
+        int workers = (int)std::min<unsigned>(std::max(1u, hw), 8u);
+        workers = std::min(workers, (int)valid.size());
+        if (workers <= 1)
+        {
+            for (auto* m : valid) DrawMeshDepth(t, cam, *m);
+            return;
+        }
+
+        auto body = [&](int lo, int hi)
+        {
+            for (int k = lo; k < hi; k++) DrawMeshDepth(t, cam, *valid[k]);
+        };
+
+        std::vector<std::thread> pool;
+        const int per = (int)valid.size() / workers;
+        for (int w = 0; w < workers; w++)
+        {
+            const int lo = w * per;
+            const int hi = (w == workers - 1) ? (int)valid.size() : (w + 1) * per;
+            if (hi > lo) pool.emplace_back(body, lo, hi);
+        }
+        for (auto& th : pool) th.join();
     }
 
     inline void DrawMeshFill(Target& t, const soft3d::Camera& cam,

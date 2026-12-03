@@ -68,6 +68,12 @@ MIN_BLD_AREA = 150      # 连通域最小像素数
 MIN_BLD_SIDE = 8        # 最小边长
 MAX_BLD_SIDE = 95       # 最大边长（超过就是连片砂地误检）
 
+# 连片房群拆分：当一个连通域边长超过 SPLIT_SIDE 时，按内部暗色缝（院落/
+# 道路/阴影）切成若干独立体块；切不开再按网格等分成多块。
+SPLIT_SIDE = 60
+SPLIT_GAP_LUM = 105     # 缝/院落相对屋顶更暗，低于此值视为分隔带
+SPLIT_MIN_CELL = 9      # 拆分后子块最小边长（px）
+
 # 地形材质分区：按灰度把地面分成 岩石(亮) / 沙地(中) / 植被(暗) 三类
 # 阈值为灰度 0..255，可按换图后的亮度分布在 meta 里复核
 ROCK_LUM = 150
@@ -86,6 +92,18 @@ BLD_H_MAX = 15.0
 BLD_BASE_SINK = 3.0     # 底部向下多延伸，防止坡地上露缝
 ROOF_INSET = 0.35       # 屋顶收进，做出檐口
 RIDGE_RATIO = 0.16      # 四坡顶脊高 = 建筑高 * 该比例（与 render_preview 保持一致）
+
+# 灰盒细化：门窗开口（正面留一道暗门 + 两侧窗）、附属小屋、院墙
+DOOR_W = 1.6            # 门宽（米）
+DOOR_H = 2.4            # 门高（米）
+WIN_W = 1.4             # 窗宽（米）
+WIN_H = 1.2             # 窗高（米）
+WIN_Z = 2.2             # 窗窗台标高（米）
+ANNEX_RATIO = 0.32      # 附属小屋平面占主楼比例
+ANNEX_H_RATIO = 0.55    # 附属小屋高度占主楼比例
+WALL_GAP = 1.2          # 院墙与主楼的间距（米）
+WALL_H = 1.6            # 院墙高（米）
+WALL_T = 0.35           # 院墙厚（米）
 
 
 # --------------------------------------------------------------------------
@@ -226,7 +244,57 @@ def components(mask, W, H, x0, y0, x1, y1, min_area):
     return comps
 
 
-def detect_buildings(px, W, H, use_roi=True):
+def _split_cluster(raw, W, H, x0, y0, x1, y1, gray):
+    """把连片大 bbox 沿内部暗色缝拆成若干子块 bbox。
+
+    做法：在 bbox 内按列/行统计暗色像素占比，占比高的整列/整行就是
+    分隔带；沿这些带切成子网格，再逐格收集 mask 像素得到子块。
+    返回 [(sx0, sy0, sx1, sy1), ...]。
+    """
+    bw, bh = x1 - x0 + 1, y1 - y0 + 1
+    col_dark = []
+    for x in range(x0, x1 + 1):
+        dark = sum(1 for y in range(y0, y1 + 1) if gray[y][x] < SPLIT_GAP_LUM)
+        col_dark.append(dark / bh)
+    row_dark = []
+    for y in range(y0, y1 + 1):
+        dark = sum(1 for x in range(x0, x1 + 1) if gray[y][x] < SPLIT_GAP_LUM)
+        row_dark.append(dark / bw)
+
+    def cuts(profile, total):
+        sep = [i for i, d in enumerate(profile) if d > 0.55]
+        bands = []
+        for i in sep:
+            if bands and i - bands[-1][-1] <= 2:
+                bands[-1].append(i)
+            else:
+                bands.append([i])
+        lines = [b[len(b) // 2] for b in bands]
+        # 还原到绝对坐标
+        return [x0 + l if total is bh else y0 + l for l in lines]
+
+    vcuts = cuts(col_dark, bh)
+    hcuts = cuts(row_dark, bw)
+
+    xs = [x0] + [c for c in vcuts if x0 < c < x1] + [x1]
+    ys = [y0] + [c for c in hcuts if y0 < c < y1] + [y1]
+
+    cells = []
+    for ci in range(len(xs) - 1):
+        for cj in range(len(ys) - 1):
+            sx0, sx1 = xs[ci], xs[ci + 1]
+            sy0, sy1 = ys[cj], ys[cj + 1]
+            if sx1 - sx0 + 1 < SPLIT_MIN_CELL or sy1 - sy0 + 1 < SPLIT_MIN_CELL:
+                continue
+            # 该子格内是否真有屋顶像素
+            hit = any(raw[y][x] for y in range(sy0, sy1 + 1)
+                      for x in range(sx0, sx1 + 1))
+            if hit:
+                cells.append((sx0, sy0, sx1, sy1))
+    return cells
+
+
+def detect_buildings(px, gray, W, H, use_roi=True):
     """检测建筑体块。返回 [{'roi','area','box','w','h','px_w','px_h'}]。"""
     raw, hit = build_roof_mask(px, W, H)
     print(f"  屋顶候选像素 {hit}（{100.0*hit/(W*H):.1f}%）")
@@ -245,6 +313,38 @@ def detect_buildings(px, W, H, use_roi=True):
         for area, ax0, ay0, ax1, ay1 in comps:
             w = ax1 - ax0 + 1
             h = ay1 - ay0 + 1
+            # 连片房群：边长超限先尝试沿内部暗色缝拆分
+            if w > MAX_BLD_SIDE or h > MAX_BLD_SIDE:
+                subs = _split_cluster(raw, W, H, ax0, ay0, ax1, ay1, gray)
+                if len(subs) >= 2:
+                    for sx0, sy0, sx1, sy1 in subs:
+                        sw, sh = sx1 - sx0 + 1, sy1 - sy0 + 1
+                        if not (MIN_BLD_SIDE <= sw <= MAX_BLD_SIDE and
+                                MIN_BLD_SIDE <= sh <= MAX_BLD_SIDE):
+                            continue
+                        sub_area = sum(raw[y][x] for y in range(sy0, sy1 + 1)
+                                       for x in range(sx0, sx1 + 1))
+                        out.append({
+                            "roi": name, "area": sub_area,
+                            "box": [sx0, sy0, sx1, sy1],
+                            "px_w": sw, "px_h": sh,
+                            "fill": round(100.0 * sub_area / (sw * sh), 1),
+                        })
+                        kept += 1
+                    continue
+                # 拆不开：等宽/等高再切一刀，避免整块连成一片大盒子
+                if w > MAX_BLD_SIDE:
+                    n = int(math.ceil(w / MAX_BLD_SIDE))
+                    for k in range(n):
+                        sx0 = ax0 + k * w // n
+                        sx1 = ax0 + (k + 1) * w // n - 1
+                        out.append({"roi": name, "area": area // n,
+                                    "box": [sx0, ay0, sx1, ay1],
+                                    "px_w": sx1 - sx0 + 1, "px_h": h,
+                                    "fill": 0.0})
+                        kept += 1
+                    continue
+                continue
             if not (MIN_BLD_SIDE <= w <= MAX_BLD_SIDE and MIN_BLD_SIDE <= h <= MAX_BLD_SIDE):
                 continue
             out.append({
@@ -327,9 +427,8 @@ def build_heightfield(gray, W, H, step, block_mask, decimate=1):
     # 多尺度：大尺度当海拔，中尺度减大尺度当细节（沟壑在这里是负值）
     img = Image.new("L", (GX0, GY0))
     img.putdata([max(0, min(255, int(round(gl[j][i])))) for j in range(GY0) for i in range(GX0)])
-    large = list(img.filter(ImageFilter.GaussianBlur(BLUR_LARGE)).getdata())
-    mid = list(img.filter(ImageFilter.GaussianBlur(BLUR_MID)).getdata())
-
+    large = list(img.filter(ImageFilter.GaussianBlur(BLUR_LARGE)).tobytes())
+    mid = list(img.filter(ImageFilter.GaussianBlur(BLUR_MID)).tobytes())
     mean_large = sum(large) / len(large)
     print(f"  大尺度灰度均值 {mean_large:.1f}")
 
@@ -387,6 +486,38 @@ def box_side_faces(v0, v1, v2, v3, v4, v5, v6, v7):
     ]
 
 
+def _append_wall_box(verts, uvs, faces, x0, y0, x1, y1, z0, z1):
+    """追加一个实心盒体的 4 面（无顶无底），返回 8 个顶点索引。"""
+    base = len(verts) + 1
+    for (px_, py_) in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+        verts.append((px_, py_, z0)); uvs.append((0.0, 0.0))
+    for (px_, py_) in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+        verts.append((px_, py_, z1)); uvs.append((0.0, 0.0))
+    v0, v1, v2, v3 = base, base + 1, base + 2, base + 3
+    v4, v5, v6, v7 = base + 4, base + 5, base + 6, base + 7
+    for tri in box_side_faces(v0, v1, v2, v3, v4, v5, v6, v7):
+        faces.append(tri)
+    return base, v7
+
+
+def _append_panel(verts, uvs, faces, cx, cy, w, z0, z1, ny=False, nx=False):
+    """贴在墙面的一块矩形面片（门/窗），沿 ±Y 或 ±X 朝向。返回两三角。"""
+    base = len(verts) + 1
+    hw = w * 0.5
+    if ny:
+        pts = [(cx - hw, cy, z0), (cx + hw, cy, z0),
+               (cx + hw, cy, z1), (cx - hw, cy, z1)]
+        for p in pts: verts.append(p); uvs.append((0.0, 0.0))
+        faces.append((base, base + 1, base + 2))
+        faces.append((base, base + 2, base + 3))
+    else:
+        pts = [(cx, cy - hw, z0), (cx, cy + hw, z0),
+               (cx, cy + hw, z1), (cx, cy - hw, z1)]
+        for p in pts: verts.append(p); uvs.append((0.0, 0.0))
+        faces.append((base, base + 1, base + 2))
+        faces.append((base, base + 2, base + 3))
+
+
 def export_obj(path, tex_name, h, GX, GY, step, buildings, W, H, px2m, gray=None):
     verts = []      # (x,y,z)
     uvs = []        # (u,v)
@@ -396,6 +527,9 @@ def export_obj(path, tex_name, h, GX, GY, step, buildings, W, H, px2m, gray=None
     faces_veg = []
     faces_wall = []
     faces_roof = []
+    faces_door = []     # 门窗：深木色，贴在墙面略外移避免 z-fighting
+    faces_annex = []    # 附属小屋墙
+    faces_wall2 = []    # 院墙
 
     # ---- 地形 ----
     # 顶点灰度（用于材质分区）；gray 缺省时统一按沙地处理
@@ -477,6 +611,57 @@ def export_obj(path, tex_name, h, GX, GY, step, buildings, W, H, px2m, gray=None
         for k in range(4):
             faces_roof.append((top4[k], top4[(k + 1) % 4], vr))
 
+        # ---- 灰盒细化：门窗（贴在 -Y 正面）----
+        if bw > 5.0 and bh > 5.0:
+            door_x = (x0 + x1) * 0.5
+            _append_panel(verts, uvs, faces_door, door_x, y0 - 0.06,
+                          min(DOOR_W, bw * 0.18), z0 + 0.05, z0 + DOOR_H, ny=True)
+            # 左右两扇窗
+            for wx in (x0 + bw * 0.24, x1 - bw * 0.24):
+                if wx - WIN_W * 0.5 > x0 and wx + WIN_W * 0.5 < x1:
+                    _append_panel(verts, uvs, faces_door, wx, y0 - 0.06,
+                                  WIN_W, WIN_Z, WIN_Z + WIN_H, ny=True)
+            # 侧面两扇窗（-X / +X）
+            for wy in (y0 + bh * 0.30, y1 - bh * 0.30):
+                if wy - WIN_W * 0.5 > y0 and wy + WIN_W * 0.5 < y1:
+                    _append_panel(verts, uvs, faces_door, x0 - 0.06, wy,
+                                  WIN_W, WIN_Z, WIN_Z + WIN_H, nx=True)
+
+        # ---- 附属小屋：贴主楼 +X 侧，平顶矮房 ----
+        if bw > 9.0 and bh > 9.0:
+            ax0 = x1 + WALL_GAP
+            ax1 = ax0 + bw * ANNEX_RATIO
+            ay0 = y0 + bh * 0.15
+            ay1 = y1 - bh * 0.15
+            ahgt = hgt * ANNEX_H_RATIO
+            _append_wall_box(verts, uvs, faces_annex, ax0, ay0, ax1, ay1,
+                             z0, gz + ahgt)
+            # 附属小屋顶盖一块四边形（平顶）
+            a_base = len(verts)
+            for (px_, py_) in ((ax0, ay0), (ax1, ay0), (ax1, ay1), (ax0, ay1)):
+                verts.append((px_, py_, gz + ahgt)); uvs.append((0.0, 0.0))
+            faces_annex.append((a_base + 1, a_base + 2, a_base + 3))
+            faces_annex.append((a_base + 1, a_base + 3, a_base + 4))
+
+        # ---- 院墙：主楼 +X 与 -Y 两侧各一段矮墙，留门缺口 ----
+        if bw > 10.0 and bh > 10.0:
+            wx0 = x0 - WALL_GAP
+            wx1 = x1 + WALL_GAP
+            wy0 = y0 - WALL_GAP
+            wy1 = y1 + WALL_GAP
+            wz0, wz1 = gz - BLD_BASE_SINK * 0.5, gz + WALL_H
+            # -Y 院墙（正面，中间留 2m 门缺口）
+            gate = DOOR_W + 0.8
+            gy0 = wy0
+            _append_wall_box(verts, uvs, faces_wall2, wx0, gy0,
+                             door_x - gate * 0.5, gy0 + WALL_T, wz0, wz1)
+            _append_wall_box(verts, uvs, faces_wall2,
+                             door_x + gate * 0.5, gy0, wx1, gy0 + WALL_T,
+                             wz0, wz1)
+            # +X 院墙
+            _append_wall_box(verts, uvs, faces_wall2,
+                             wx1 - WALL_T, wy0, wx1, wy1, wz0, wz1)
+
         bld_info.append({
             "id": idx, "roi": b["roi"],
             "box_px": [bx0, by0, bx1, by1],
@@ -514,6 +699,9 @@ def export_obj(path, tex_name, h, GX, GY, step, buildings, W, H, px2m, gray=None
         write_group("terrain_veg", "veg", faces_veg, textured=True)
         write_group("buildings_wall", "wall", faces_wall)
         write_group("buildings_roof", "roof", faces_roof)
+        write_group("buildings_detail", "door", faces_door)
+        write_group("buildings_annex", "wall", faces_annex)
+        write_group("buildings_wallfence", "fence", faces_wall2)
 
     # ---- MTL ----
     mtl = path.replace(".obj", ".mtl")
@@ -540,7 +728,15 @@ def export_obj(path, tex_name, h, GX, GY, step, buildings, W, H, px2m, gray=None
         f.write("newmtl roof\n")
         f.write("Ka 0.350 0.330 0.290\n")
         f.write("Kd 0.840 0.810 0.700\n")
-        f.write("Ks 0.050 0.050 0.050\n")
+        f.write("Ks 0.050 0.050 0.050\n\n")
+        f.write("newmtl door\n")
+        f.write("Ka 0.120 0.100 0.080\n")
+        f.write("Kd 0.280 0.220 0.160\n")
+        f.write("Ks 0.000 0.000 0.000\n\n")
+        f.write("newmtl fence\n")
+        f.write("Ka 0.260 0.250 0.220\n")
+        f.write("Kd 0.520 0.500 0.440\n")
+        f.write("Ks 0.000 0.000 0.000\n")
 
     return {
         "verts": len(verts),
@@ -549,6 +745,9 @@ def export_obj(path, tex_name, h, GX, GY, step, buildings, W, H, px2m, gray=None
         "tris_veg": len(faces_veg),
         "tris_wall": len(faces_wall),
         "tris_roof": len(faces_roof),
+        "tris_detail": len(faces_door),
+        "tris_annex": len(faces_annex),
+        "tris_fence": len(faces_wall2),
         "buildings": bld_info,
     }
 
@@ -600,7 +799,7 @@ def main():
     print(f"    1px = {px2m:.4f} m   场景范围 {W*px2m:.0f} x {H*px2m:.0f} m")
 
     print("\n[3] 建筑检测")
-    buildings = detect_buildings(px, W, H, use_roi=not args.auto_roi)
+    buildings = detect_buildings(px, gray, W, H, use_roi=not args.auto_roi)
     print(f"    合计 {len(buildings)} 个体块")
 
     # 用于地形填补的 mask = 所有建筑 bbox 外扩 4px
@@ -634,7 +833,8 @@ def main():
     print(f"    {obj_path}  ({size/1024/1024:.2f} MB)")
     print(f"    顶点 {info['verts']}   地形面 {info['tris_earth']+info['tris_rock']+info['tris_veg']}  "
           f"(沙 {info['tris_earth']} / 岩 {info['tris_rock']} / 草 {info['tris_veg']})   "
-          f"墙面 {info['tris_wall']}   顶面 {info['tris_roof']}")
+          f"墙面 {info['tris_wall']}   顶面 {info['tris_roof']}   "
+          f"门窗 {info['tris_detail']}   附属 {info['tris_annex']}   院墙 {info['tris_fence']}")
 
     # 记录中间数据，供预览/核对
     meta = {
