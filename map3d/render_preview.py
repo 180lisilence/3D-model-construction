@@ -68,7 +68,7 @@ def terrain_shade(h, i, j, GX, GY, cell_m, light=True):
     return 0.52 + 0.72 * max(0.0, dot(n, L))
 
 
-def building_solids(meta):
+def building_solids(meta, z_exag=1.0):
     """重建建筑：返回 (lo4, hi4, ridge_top)。四坡顶由 hi4 + 脊点构成。"""
     px2m = meta["px_to_m"]
     INS, SINK = 0.35, 3.0
@@ -77,15 +77,15 @@ def building_solids(meta):
         x0p, y0p, x1p, y1p = b["box_px"]
         x0, x1 = x0p * px2m, (x1p + 1) * px2m
         y0, y1 = y0p * px2m, (y1p + 1) * px2m
-        gz = b["ground_z"]
-        z0 = gz - SINK
-        z1 = gz + b["height_m"]
+        gz = b["ground_z"] * z_exag
+        z0 = gz - SINK * z_exag
+        z1 = gz + b["height_m"] * z_exag
         lo = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)]
         hi = [(x0 + INS, y0 + INS, z1), (x1 - INS, y0 + INS, z1),
               (x1 - INS, y1 - INS, z1), (x0 + INS, y1 - INS, z1)]
         ridge = (((hi[0][0] + hi[2][0]) * 0.5),
                  ((hi[0][1] + hi[2][1]) * 0.5),
-                 z1 + b["height_m"] * RIDGE_RATIO)
+                 z1 + b["height_m"] * RIDGE_RATIO * z_exag)
         out.append((lo, hi, ridge))
     return out
 
@@ -155,7 +155,7 @@ def sample_tex(sp, W, H, fx, fy):
 
 
 def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
-                 tw=1400, th=820, ss=2, sub=3):
+                 tw=1400, th=820, ss=2, sub=3, z_exag=1.0):
     t0 = time.time()
     h0 = meta["heightfield"]
     GX0, GY0 = meta["grid"]
@@ -171,6 +171,9 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
     cell_m = cell_px * px2m
     h = [[bilinear(h0, GX0, GY0, i / float(sub), j / float(sub))
           for i in range(GX)] for j in range(GY)]
+    # 竖向拉伸：把高差放大，让起伏和建筑在斜视角下更有沙盘立体感
+    if abs(z_exag - 1.0) > 1e-6:
+        h = [[v * z_exag for v in row] for row in h]
     sp = src.load()
 
     ex, ey = W * px2m, H * px2m
@@ -263,7 +266,7 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
     # ---- 建筑投影（沿光方向落到地形上，让房子"坐"实）----
     LOFF = (0.26, 0.33)   # 偏移量 = 建筑高 * 该系数，近似光方向 (0.40,0.50,-0.77)
     SHADOW = (58, 52, 41)
-    for lo, hi, ridge in building_solids(meta):
+    for lo, hi, ridge in building_solids(meta, z_exag):
         x0b, y0b = lo[0][0], lo[0][1]
         x1b, y1b = lo[2][0], lo[2][1]
         hgt = hi[0][2] - lo[0][2]
@@ -276,7 +279,7 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
                 wx = x0b + (x1b - x0b) * (uu / N) + ox
                 wy = y0b + (y1b - y0b) * (vv / N) + oy
                 wz = bilinear(h0, GX0, GY0,
-                              wx / px2m / step, wy / px2m / step) + 0.35
+                              wx / px2m / step, wy / px2m / step) * z_exag + 0.35 * z_exag
                 row.append((wx, wy, wz))
             pts.append(row)
         for vv in range(N):
@@ -290,7 +293,7 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
     LO = norm((-0.40, -0.50, 0.77))
     WALL = (150, 141, 120)
     ROOF = (178, 170, 145)
-    for lo, hi, ridge in building_solids(meta):
+    for lo, hi, ridge in building_solids(meta, z_exag):
         # 四面墙
         for k in range(4):
             a, b_ = lo[k], lo[(k + 1) % 4]
@@ -364,6 +367,11 @@ def main():
         print("[等轴测]")
         render_persp(meta, src, f"{OUT}\\preview_iso.png",
                      az_deg=-118.0, el_deg=44.0, fov_deg=30.0)
+    if what in ("3d", "all"):
+        print("[强立体斜视]")
+        render_persp(meta, src, f"{OUT}\\preview_3d.png",
+                     az_deg=-62.0, el_deg=13.0, fov_deg=38.0,
+                     z_exag=1.5, tw=1400, th=860)
 
 
 if __name__ == "__main__":
