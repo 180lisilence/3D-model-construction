@@ -443,14 +443,100 @@ def build_heightfield(gray, W, H, step, block_mask, decimate=1):
     return h, GX0, GY0
 
 
-def flatten_under_buildings(h, GX, GY, step, buildings):
-    """把每栋建筑脚下压平到外围地面中位高度，返回压平后的 h。"""
+def slope_strength(h, GX, GY, j, i):
+    """格点坡度强度：相邻四点高差的最大值（米），平坦处趋近 0。"""
+    hh = h[j][i]
+    best = 0.0
+    for dj, di in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        jj, ii = j + dj, i + di
+        if 0 <= jj < GY and 0 <= ii < GX:
+            best = max(best, abs(h[jj][ii] - hh))
+    return best
+
+
+def adaptive_thin(h, GX, GY, keep=2, slope_tol=1.0, min_grid=6, row_keep=0.8):
+    """自适应地形减面：平坦区域按 keep 步长抽稀，陡坡/边界保留。
+
+    做法：逐轮（步长 keep, keep^2, ...）把候选行/列内部格点打标；仅当该行（列）内
+    坡度 <= slope_tol 的格点占比达到 row_keep 才整行/整列剔除，保证下游仍是矩形网格。
+    边界行/列始终保留。返回保留集合 kept[j][i]（True 为保留）。
+    """
+    kept = [[True] * GX for _ in range(GY)]
+    stride = keep
+    while True:
+        if GX // stride < min_grid or GY // stride < min_grid:
+            break
+        cand_rows = [j for j in range(1, GY - 1) if (j // stride) % 2 == 1]
+        cand_cols = [i for i in range(1, GX - 1) if (i // stride) % 2 == 0]
+        for j in cand_rows:
+            if any(not kept[j][i] for i in range(GX)):
+                continue
+            flat_ratio = sum(slope_strength(h, GX, GY, j, i) <= slope_tol
+                             for i in range(1, GX - 1)) / (GX - 2)
+            if flat_ratio >= row_keep:
+                for i in range(GX):
+                    kept[j][i] = False
+        for i in cand_cols:
+            if any(not kept[j][i] for j in range(GY)):
+                continue
+            flat_ratio = sum(slope_strength(h, GX, GY, j, i) <= slope_tol
+                             for j in range(1, GY - 1)) / (GY - 2)
+            if flat_ratio >= row_keep:
+                for j in range(GY):
+                    kept[j][i] = False
+        stride *= keep
+    return kept
+
+
+def compact_grid(h, kept, GX, GY):
+    """按保留集合压缩成矩形网格，返回 (h2, rows, cols)。
+
+    行/列判定：该行（列）存在至少一个保留点即保留，保证下游仍是等长矩形网格；
+    rows/cols 为原网格行列索引，供压平/导出取原高度、UV 与灰度。
+    """
+    rows = [j for j in range(GY) if any(kept[j][i] for i in range(GX))]
+    cols = [i for i in range(GX) if any(kept[j][i] for j in rows)]
+    h2 = [[h[j][i] for i in cols] for j in rows]
+    return h2, rows, cols
+
+
+def flatten_under_buildings(h, GX, GY, step, buildings, grid_cols=None, grid_rows=None):
+    """把每栋建筑脚下压平到外围地面中位高度，返回压平后的 h。
+
+    自适应减面后 h 已被压缩：grid_cols/grid_rows 给出压缩行列对应的原网格索引，
+    据此把原像素 bbox 映射到压缩网格坐标。
+    """
+    def map_i(orig_i):
+        if grid_cols is None:
+            return orig_i
+        # 找到 <= orig_i 的最后一个保留列
+        lo = 0
+        for k, c in enumerate(grid_cols):
+            if c <= orig_i:
+                lo = k
+            else:
+                break
+        return lo
+
+    def map_j(orig_j):
+        if grid_rows is None:
+            return orig_j
+        lo = 0
+        for k, r in enumerate(grid_rows):
+            if r <= orig_j:
+                lo = k
+            else:
+                break
+        return lo
+
     for b in buildings:
         bx0, by0, bx1, by1 = b["box"]
-        i0 = max(0, bx0 // step)
-        i1 = min(GX - 1, bx1 // step)
-        j0 = max(0, by0 // step)
-        j1 = min(GY - 1, by1 // step)
+        oi0, oi1 = map_i(bx0 // step), map_i(bx1 // step)
+        oj0, oj1 = map_j(by0 // step), map_j(by1 // step)
+        i0 = max(0, min(GX - 1, oi0))
+        i1 = max(0, min(GX - 1, oi1))
+        j0 = max(0, min(GY - 1, oj0))
+        j1 = max(0, min(GY - 1, oj1))
         # 采集外围一圈（bbox 外扩 2 格、内部排除）的地面高度
         ring = []
         for j in range(max(0, j0 - 2), min(GY, j1 + 3)):
@@ -518,7 +604,8 @@ def _append_panel(verts, uvs, faces, cx, cy, w, z0, z1, ny=False, nx=False):
         faces.append((base, base + 2, base + 3))
 
 
-def export_obj(path, tex_name, h, GX, GY, step, buildings, W, H, px2m, gray=None):
+def export_obj(path, tex_name, h, GX, GY, step, buildings, W, H, px2m,
+               gray=None, grid_cols=None, grid_rows=None):
     verts = []      # (x,y,z)
     uvs = []        # (u,v)
     # 地形按材质分区：earth 沙地 / rock 岩石 / veg 植被；建筑 wall / roof
@@ -531,20 +618,27 @@ def export_obj(path, tex_name, h, GX, GY, step, buildings, W, H, px2m, gray=None
     faces_annex = []    # 附属小屋墙
     faces_wall2 = []    # 院墙
 
+    def orig_i(i):
+        return grid_cols[i] if grid_cols is not None else i
+
+    def orig_j(j):
+        return grid_rows[j] if grid_rows is not None else j
+
     # ---- 地形 ----
     # 顶点灰度（用于材质分区）；gray 缺省时统一按沙地处理
     vert_lum = []
     for j in range(GY):
         for i in range(GX):
-            x = i * step * px2m
-            y = j * step * px2m
+            oi, oj = orig_i(i), orig_j(j)
+            x = oi * step * px2m
+            y = oj * step * px2m
             verts.append((x, y, h[j][i]))
-            u = (i * step) / float(W)
-            v = 1.0 - (j * step) / float(H)
+            u = (oi * step) / float(W)
+            v = 1.0 - (oj * step) / float(H)
             uvs.append((min(1.0, u), max(0.0, v)))
             gv = 128
             if gray is not None:
-                gv = gray[min(H - 1, j * step)][min(W - 1, i * step)]
+                gv = gray[min(H - 1, oj * step)][min(W - 1, oi * step)]
             vert_lum.append(gv)
 
     def vid(i, j):
@@ -763,6 +857,10 @@ def main():
     ap.add_argument("--step", type=int, default=4)
     ap.add_argument("--decimate", type=int, default=1,
                     help="地形网格抽稀倍率（1=不抽稀，2=面数约降到 1/4）")
+    ap.add_argument("--adaptive", type=int, default=2,
+                    help="自适应减面：平坦区按该步长抽稀、陡坡保留；0=关闭，2=默认")
+    ap.add_argument("--slope-tol", type=float, default=1.0,
+                    help="自适应减面坡度阈值（米），低于视为平坦可抽稀；基线坡度中位约 0.95m")
     ap.add_argument("--auto-grid", action="store_true",
                     help="自动从图像网格线标定像素格距，覆盖 --cell-px")
     ap.add_argument("--auto-roi", action="store_true",
@@ -817,14 +915,29 @@ def main():
                                   decimate=max(1, args.decimate))
     print(f"    网格 {GX} x {GY} = {GX*GY} 顶点 （有效步长 {eff_step}px）")
 
+    # 自适应减面：平坦区抽稀、陡坡与边界保留；输出压缩后的网格索引，供压平/导出取原高度
+    grid_rows = list(range(GY))
+    grid_cols = list(range(GX))
+    if args.adaptive and args.adaptive > 1:
+        gx0, gy0 = GX, GY
+        kept = adaptive_thin(h, GX, GY, keep=args.adaptive,
+                             slope_tol=args.slope_tol)
+        h, grid_rows, grid_cols = compact_grid(h, kept, GX, GY)
+        GX, GY = len(grid_cols), len(grid_rows)
+        kept_n = GX * GY
+        print(f"    自适应减面后 {GX} x {GY} = {kept_n} 顶点 "
+              f"（保留 {kept_n} / {gx0*gy0}，剔除 {gx0*gy0-kept_n}）")
+
     print("\n[5] 建筑地基压平")
-    h = flatten_under_buildings(h, GX, GY, eff_step, buildings)
+    h = flatten_under_buildings(h, GX, GY, eff_step, buildings,
+                                grid_cols=grid_cols, grid_rows=grid_rows)
 
     print("\n[6] 导出 OBJ")
     tex_name = "miramar_tex.png"
     obj_path = os.path.join(args.out, "miramar.obj")
     info = export_obj(obj_path, tex_name, h, GX, GY, eff_step, buildings,
-                      W, H, px2m, gray=gray)
+                      W, H, px2m, gray=gray,
+                      grid_cols=grid_cols, grid_rows=grid_rows)
     tex_dst = os.path.join(args.out, tex_name)
     if os.path.abspath(src_path) != os.path.abspath(tex_dst):
         shutil.copyfile(src_path, tex_dst)
@@ -847,6 +960,7 @@ def main():
         "grid": [GX, GY],
         "step_px": eff_step,
         "decimate": max(1, args.decimate),
+        "adaptive": args.adaptive,
         "auto_grid": args.auto_grid,
         "auto_roi": args.auto_roi,
         "grid_lines": {"v": vlines, "h": hlines} if args.auto_grid else {},

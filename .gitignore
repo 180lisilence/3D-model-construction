@@ -18,6 +18,7 @@ map3d/meta.json
 map3d/preview_*.png
 map3d/compare.png
 map3d/check_boxes.png
+map3d/*.baseline
 
 # 场景运行时配置（从样例复制）
 3D/scene.ini
