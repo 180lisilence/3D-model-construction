@@ -166,7 +166,7 @@ def sample_tex(sp, W, H, fx, fy):
 
 
 def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
-                 tw=1400, th=820, ss=2, sub=3, z_exag=1.0):
+                 tw=1400, th=820, ss=2, sub=3, z_exag=1.0, focus=None):
     t0 = time.time()
     h0 = meta["heightfield"]
     GX0, GY0 = meta["grid"]
@@ -184,8 +184,9 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
           for i in range(GX)] for j in range(GY)]
 
     # 屋底压平钳制：双线性插值会把周边山坡平滑拱进压平格点，低机位下表现为
-    # 地形穿进墙体。按建筑 bbox（外扩一圈安全边距）把屋底范围高度钳到地基标高。
-    PAD_CELL = 3
+    # 地形穿进墙体。按建筑 bbox（外扩安全边距）把屋底+环带整体锁到地基标高，
+    # 做成硬平台，插值不再在屋底边缘回升。
+    PAD_CELL = 2
     for b in meta["buildings"]:
         bx0, by0, bx1, by1 = b["box_px"]
         gi0 = max(0, min(GX - 1, int(bx0 / cell_px) - PAD_CELL))
@@ -195,8 +196,7 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
         gz = b["ground_z"]
         for j in range(gj0, gj1 + 1):
             for i in range(gi0, gi1 + 1):
-                if h[j][i] > gz:
-                    h[j][i] = gz
+                h[j][i] = gz
 
     # 竖向拉伸：把高差放大，让起伏和建筑在斜视角下更有沙盘立体感
     if abs(z_exag - 1.0) > 1e-6:
@@ -206,10 +206,13 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
     ex, ey = W * px2m, H * px2m
     zmin = min(h[j][i] for j in range(GY) for i in range(GX))
     zmax = max(h[j][i] for j in range(GY) for i in range(GX))
-    target = (ex * 0.5, ey * 0.56, (zmin + zmax) * 0.5)
+    if focus is not None:
+        target = (focus[0], focus[1], focus[2])
+    else:
+        target = (ex * 0.5, ey * 0.56, (zmin + zmax) * 0.5)
 
     az, el = math.radians(az_deg), math.radians(el_deg)
-    R = max(ex, ey) * 1.38
+    R = (max(ex, ey) * 1.38) if focus is None else focus[3]
     C = (target[0] + R * math.cos(el) * math.cos(az),
          target[1] + R * math.cos(el) * math.sin(az),
          target[2] + R * math.sin(el))
@@ -332,7 +335,7 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
             s = min(1.2, 0.50 + 0.58 * max(0.0, dot(norm(nrm), LO)))
             col = (min(255, int(WALL[0] * s)), min(255, int(WALL[1] * s)), min(255, int(WALL[2] * s)))
             push((a, b_, d_), col)
-            push((a, d_, c), col)
+            push((b_, c, d_), col)
         # 四坡顶
         for k in range(4):
             a, b_ = hi[k], hi[(k + 1) % 4]

@@ -569,9 +569,18 @@ def flatten_under_buildings(h, GX, GY, step, buildings, grid_cols=None, grid_row
         ring.sort()
         base = ring[len(ring) // 2]
         b["ground_z"] = round(base, 2)
+        # 屋底压平到地基
         for j in range(j0, j1 + 1):
             for i in range(i0, i1 + 1):
                 h[j][i] = base
+        # 环带平台：bbox 外扩 PAD 格内高于地基的坡脊削到地基，避免坡贴墙体
+        PAD = 2
+        for j in range(max(0, j0 - PAD), min(GY, j1 + PAD + 1)):
+            for i in range(max(0, i0 - PAD), min(GX, i1 + PAD + 1)):
+                if i0 <= i <= i1 and j0 <= j <= j1:
+                    continue
+                if h[j][i] > base:
+                    h[j][i] = base
     return h
 
 
