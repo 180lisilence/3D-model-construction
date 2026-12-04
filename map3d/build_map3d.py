@@ -67,6 +67,8 @@ BUILDING_ROIS = [
 MIN_BLD_AREA = 150      # 连通域最小像素数
 MIN_BLD_SIDE = 8        # 最小边长
 MAX_BLD_SIDE = 95       # 最大边长（超过就是连片砂地误检）
+MIN_BLD_FILL = 12.0     # 普通连通域屋顶像素填充率下限（%）
+CLUSTER_MIN_FILL = 30.0 # 超限连片整体填充率下限（%）；低于即道路/沙地散点连片，丢弃不拆
 
 # 连片房群拆分：当一个连通域边长超过 SPLIT_SIDE 时，按内部暗色缝（院落/
 # 道路/阴影）切成若干独立体块；切不开再按网格等分成多块。
@@ -313,8 +315,18 @@ def detect_buildings(px, gray, W, H, use_roi=True):
         for area, ax0, ay0, ax1, ay1 in comps:
             w = ax1 - ax0 + 1
             h = ay1 - ay0 + 1
+            # 用原始屋顶像素（未膨胀）算填充率，避免膨胀把散点糊大
+            raw_cnt = sum(raw[y][x] for y in range(ay0, ay1 + 1)
+                          for x in range(ax0, ax1 + 1))
+            fill = 100.0 * raw_cnt / (w * h)
+            # 填充率过低：道路/沙地被亮斑连成的散点连片，不是屋顶，直接丢弃
+            if fill < MIN_BLD_FILL:
+                continue
             # 连片房群：边长超限先尝试沿内部暗色缝拆分
             if w > MAX_BLD_SIDE or h > MAX_BLD_SIDE:
+                # 超限连片整体填充率过低：是道路/沙地散点糊成一片，不是房群，丢弃
+                if fill < CLUSTER_MIN_FILL:
+                    continue
                 subs = _split_cluster(raw, W, H, ax0, ay0, ax1, ay1, gray)
                 if len(subs) >= 2:
                     for sx0, sy0, sx1, sy1 in subs:
@@ -324,11 +336,19 @@ def detect_buildings(px, gray, W, H, use_roi=True):
                             continue
                         sub_area = sum(raw[y][x] for y in range(sy0, sy1 + 1)
                                        for x in range(sx0, sx1 + 1))
+                        sub_fill = 100.0 * sub_area / (sw * sh)
+                        # 子块填充率过低：暗缝里的散点，不是独立屋顶
+                        if sub_fill < MIN_BLD_FILL:
+                            continue
+                        # 细长窄条：道路/线条被切出来的假房块（真房长宽比 ≤ 2.5）
+                        sub_ar = max(sw, sh) / min(sw, sh)
+                        if sub_ar > 2.4 and min(sw, sh) <= 14:
+                            continue
                         out.append({
                             "roi": name, "area": sub_area,
                             "box": [sx0, sy0, sx1, sy1],
                             "px_w": sw, "px_h": sh,
-                            "fill": round(100.0 * sub_area / (sw * sh), 1),
+                            "fill": round(sub_fill, 1),
                         })
                         kept += 1
                     continue
