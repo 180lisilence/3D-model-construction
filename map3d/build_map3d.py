@@ -574,7 +574,7 @@ def flatten_under_buildings(h, GX, GY, step, buildings, grid_cols=None, grid_row
             for i in range(i0, i1 + 1):
                 h[j][i] = base
         # 环带平台：bbox 外扩 PAD 格内高于地基的坡脊削到地基，避免坡贴墙体
-        PAD = 2
+        PAD = 4
         for j in range(max(0, j0 - PAD), min(GY, j1 + PAD + 1)):
             for i in range(max(0, i0 - PAD), min(GX, i1 + PAD + 1)):
                 if i0 <= i <= i1 and j0 <= j <= j1:
@@ -705,6 +705,18 @@ def export_obj(path, tex_name, h, GX, GY, step, buildings, W, H, px2m,
 
         hgt = max(BLD_H_MIN, min(BLD_H_MAX, bw * BLD_H_RATIO))
         gz = b.get("ground_z", 0.0)
+        # 地基兜底抬到屋底周边一圈地形最高点：坡地房子原 ground_z 取环带中位，
+        # 上坡一侧地形会拱进墙体；抬到周边最高处以上，墙根始终落在坡上缘之上。
+        def _h_at(oi, oj):
+            ii = max(0, min(GX - 1, oi // step))
+            jj = max(0, min(GY - 1, oj // step))
+            return h[jj][ii]
+        ring_h = max(
+            _h_at(bx0 - 2, by0 - 2), _h_at(bx1 + 2, by0 - 2),
+            _h_at(bx1 + 2, by1 + 2), _h_at(bx0 - 2, by1 + 2),
+            _h_at(bx0, by0), _h_at(bx1, by0), _h_at(bx1, by1), _h_at(bx0, by1))
+        gz = max(gz, ring_h)
+        b["ground_z"] = round(gz, 2)
         z0 = gz - BLD_BASE_SINK
         z1 = gz + hgt
 

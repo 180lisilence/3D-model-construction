@@ -186,7 +186,7 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
     # 屋底压平钳制：双线性插值会把周边山坡平滑拱进压平格点，低机位下表现为
     # 地形穿进墙体。按建筑 bbox（外扩安全边距）把屋底+环带整体锁到地基标高，
     # 做成硬平台，插值不再在屋底边缘回升。
-    PAD_CELL = 2
+    PAD_CELL = 4
     for b in meta["buildings"]:
         bx0, by0, bx1, by1 = b["box_px"]
         gi0 = max(0, min(GX - 1, int(bx0 / cell_px) - PAD_CELL))
