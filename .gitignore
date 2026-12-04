@@ -4,6 +4,7 @@
 3D/shots/
 3D/*.pid
 *.obj
+*.pdb
 *.bmp
 
 # 本机环境引导器与安装状态
