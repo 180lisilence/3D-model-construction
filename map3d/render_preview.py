@@ -68,8 +68,12 @@ def terrain_shade(h, i, j, GX, GY, cell_m, light=True):
     return 0.52 + 0.72 * max(0.0, dot(n, L))
 
 
-def building_solids(meta, z_exag=1.0):
-    """重建建筑：返回 (lo4, hi4, ridge_top)。四坡顶由 hi4 + 脊点构成。"""
+def building_solids(meta, z_exag=1.0, h0=None, GX0=None, GY0=None, step=None):
+    """重建建筑：返回 (lo4, hi4, ridge_top)。四坡顶由 hi4 + 脊点构成。
+
+    地基高度取四角地形最高点兜底：坡地房子原 ground_z 只取单点，上坡一侧
+    地形会拱进墙体造成穿模；抬到角最高处以上，墙根始终落在地面之上。
+    """
     px2m = meta["px_to_m"]
     INS, SINK = 0.35, 3.0
     out = []
@@ -77,7 +81,14 @@ def building_solids(meta, z_exag=1.0):
         x0p, y0p, x1p, y1p = b["box_px"]
         x0, x1 = x0p * px2m, (x1p + 1) * px2m
         y0, y1 = y0p * px2m, (y1p + 1) * px2m
-        gz = b["ground_z"] * z_exag
+        gz = b["ground_z"]
+        if h0 is not None:
+            cs = [bilinear(h0, GX0, GY0, x0p / step, y0p / step),
+                  bilinear(h0, GX0, GY0, x1p / step, y0p / step),
+                  bilinear(h0, GX0, GY0, x1p / step, y1p / step),
+                  bilinear(h0, GX0, GY0, x0p / step, y1p / step)]
+            gz = max(gz, max(cs))
+        gz *= z_exag
         z0 = gz - SINK * z_exag
         z1 = gz + b["height_m"] * z_exag
         lo = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)]
@@ -171,6 +182,22 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
     cell_m = cell_px * px2m
     h = [[bilinear(h0, GX0, GY0, i / float(sub), j / float(sub))
           for i in range(GX)] for j in range(GY)]
+
+    # 屋底压平钳制：双线性插值会把周边山坡平滑拱进压平格点，低机位下表现为
+    # 地形穿进墙体。按建筑 bbox（外扩一圈安全边距）把屋底范围高度钳到地基标高。
+    PAD_CELL = 3
+    for b in meta["buildings"]:
+        bx0, by0, bx1, by1 = b["box_px"]
+        gi0 = max(0, min(GX - 1, int(bx0 / cell_px) - PAD_CELL))
+        gi1 = max(0, min(GX - 1, int(bx1 / cell_px) + PAD_CELL))
+        gj0 = max(0, min(GY - 1, int(by0 / cell_px) - PAD_CELL))
+        gj1 = max(0, min(GY - 1, int(by1 / cell_px) + PAD_CELL))
+        gz = b["ground_z"]
+        for j in range(gj0, gj1 + 1):
+            for i in range(gi0, gi1 + 1):
+                if h[j][i] > gz:
+                    h[j][i] = gz
+
     # 竖向拉伸：把高差放大，让起伏和建筑在斜视角下更有沙盘立体感
     if abs(z_exag - 1.0) > 1e-6:
         h = [[v * z_exag for v in row] for row in h]
@@ -266,7 +293,7 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
     # ---- 建筑投影（沿光方向落到地形上，让房子"坐"实）----
     LOFF = (0.26, 0.33)   # 偏移量 = 建筑高 * 该系数，近似光方向 (0.40,0.50,-0.77)
     SHADOW = (58, 52, 41)
-    for lo, hi, ridge in building_solids(meta, z_exag):
+    for lo, hi, ridge in building_solids(meta, z_exag, h0, GX0, GY0, step):
         x0b, y0b = lo[0][0], lo[0][1]
         x1b, y1b = lo[2][0], lo[2][1]
         hgt = hi[0][2] - lo[0][2]
@@ -293,7 +320,7 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
     LO = norm((-0.40, -0.50, 0.77))
     WALL = (150, 141, 120)
     ROOF = (178, 170, 145)
-    for lo, hi, ridge in building_solids(meta, z_exag):
+    for lo, hi, ridge in building_solids(meta, z_exag, h0, GX0, GY0, step):
         # 四面墙
         for k in range(4):
             a, b_ = lo[k], lo[(k + 1) % 4]
@@ -370,7 +397,7 @@ def main():
     if what in ("3d", "all"):
         print("[强立体斜视]")
         render_persp(meta, src, f"{OUT}\\preview_3d.png",
-                     az_deg=-62.0, el_deg=13.0, fov_deg=38.0,
+                     az_deg=-58.0, el_deg=21.0, fov_deg=36.0,
                      z_exag=1.5, tw=1400, th=860)
 
 
