@@ -136,8 +136,26 @@ def bilinear(h, GX, GY, fi, fj):
             + h[j1][i0] * (1 - ti) * tj + h[j1][i1] * ti * tj)
 
 
+def sample_tex(sp, W, H, fx, fy):
+    """对贴图做双线性插值采样，返回 (r,g,b)；fx/fy 为浮点像素坐标。"""
+    x = max(0.0, min(W - 1.001, fx))
+    y = max(0.0, min(H - 1.001, fy))
+    x0, y0 = int(x), int(y)
+    x1, y1 = min(W - 1, x0 + 1), min(H - 1, y0 + 1)
+    tx, ty = x - x0, y - y0
+    c00, c10 = sp[x0, y0], sp[x1, y0]
+    c01, c11 = sp[x0, y1], sp[x1, y1]
+
+    def ch(a, b, c, d):
+        return int((a * (1 - tx) * (1 - ty) + b * tx * (1 - ty)
+                    + c * (1 - tx) * ty + d * tx * ty) + 0.5)
+    return (ch(c00[0], c10[0], c01[0], c11[0]),
+            ch(c00[1], c10[1], c01[1], c11[1]),
+            ch(c00[2], c10[2], c01[2], c11[2]))
+
+
 def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
-                 tw=1400, th=820, ss=2, sub=2):
+                 tw=1400, th=820, ss=2, sub=3):
     t0 = time.time()
     h0 = meta["heightfield"]
     GX0, GY0 = meta["grid"]
@@ -210,7 +228,10 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
             p11 = (x1, y1, h[j + 1][i + 1])
             p01 = (x0, y1, h[j + 1][i])
             p10 = (x1, y0, h[j][i + 1])
-            r, g, b = sp[min(W - 1, int(i * cell_px)), min(H - 1, int(j * cell_px))]
+            # 加密格点对应贴图浮点像素坐标，双线性插值取色，消除最近邻马赛克
+            tx = i * cell_px
+            ty = j * cell_px
+            r, g, b = sample_tex(sp, W, H, tx, ty)
             s = min(1.35, terrain_shade(h, i, j, GX, GY, cell_m))
             col = (min(255, int(r * s)), min(255, int(g * s)), min(255, int(b * s)))
             push((p00, p11, p01), col)
@@ -323,7 +344,7 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
         d.polygon(pts, fill=col)
 
     im = im.resize((tw, th), Image.LANCZOS)
-    im = im.filter(ImageFilter.UnsharpMask(radius=1.4, percent=45, threshold=2))
+    im = im.filter(ImageFilter.UnsharpMask(radius=1.6, percent=60, threshold=2))
     im = ImageEnhance.Brightness(im).enhance(1.12)
     im.save(path)
     print(f"  已保存 {path}   总耗时 {time.time()-t0:.1f}s")
