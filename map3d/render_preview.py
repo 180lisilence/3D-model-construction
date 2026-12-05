@@ -174,19 +174,45 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
     W, H = meta["image_wh"]
     px2m = meta["px_to_m"]
 
+    # 减面保留的原始行列索引；无映射时按等距网格处理（与旧行为一致）
+    grow = meta.get("grid_rows") or list(range(GY0))
+    gcol = meta.get("grid_cols") or list(range(GX0))
+
     # 渲染用加密网格：几何形状由双线性插值保持，但颜色采样点更密，
     # 能显著削弱「每格一个色块」的马赛克。
     GX = (GX0 - 1) * sub + 1
     GY = (GY0 - 1) * sub + 1
     cell_px = step / float(sub)
     cell_m = cell_px * px2m
+
+    def orig_row(j):
+        """加密行号 j -> 原始像素行索引（相邻保留行间线性插值）。"""
+        if GY0 == 1:
+            return grow[0]
+        fi = j / float(sub)
+        a = int(fi)
+        if a >= GY0 - 1:
+            return grow[-1]
+        t = fi - a
+        return grow[a] * (1 - t) + grow[a + 1] * t
+
+    def orig_col(i):
+        if GX0 == 1:
+            return gcol[0]
+        fi = i / float(sub)
+        a = int(fi)
+        if a >= GX0 - 1:
+            return gcol[-1]
+        t = fi - a
+        return gcol[a] * (1 - t) + gcol[a + 1] * t
+
     h = [[bilinear(h0, GX0, GY0, i / float(sub), j / float(sub))
           for i in range(GX)] for j in range(GY)]
 
     # 屋底压平钳制：双线性插值会把周边山坡平滑拱进压平格点，低机位下表现为
     # 地形穿进墙体。按建筑 bbox（外扩安全边距）把屋底+环带整体锁到地基标高，
     # 做成硬平台，插值不再在屋底边缘回升。
-    PAD_CELL = 4
+    PAD_CELL = 2
     for b in meta["buildings"]:
         bx0, by0, bx1, by1 = b["box_px"]
         gi0 = max(0, min(GX - 1, int(bx0 / cell_px) - PAD_CELL))
@@ -236,7 +262,7 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
 
     faces = []
 
-    def push(tri, col, cull=True):
+    def push(tri, col, cull=True, _kind="terrain"):
         if cull:
             nrm = cross((tri[1][0] - tri[0][0], tri[1][1] - tri[0][1], tri[1][2] - tri[0][2]),
                         (tri[2][0] - tri[0][0], tri[2][1] - tri[0][1], tri[2][2] - tri[0][2]))
@@ -255,43 +281,55 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
     # ---- 地形 ----
     for j in range(GY - 1):
         for i in range(GX - 1):
-            x0, y0 = i * cell_px * px2m, j * cell_px * px2m
-            x1, y1 = (i + 1) * cell_px * px2m, (j + 1) * cell_px * px2m
+            x0, y0 = orig_col(i) * step * px2m, orig_row(j) * step * px2m
+            x1, y1 = orig_col(i + 1) * step * px2m, orig_row(j + 1) * step * px2m
             p00 = (x0, y0, h[j][i])
             p11 = (x1, y1, h[j + 1][i + 1])
             p01 = (x0, y1, h[j + 1][i])
             p10 = (x1, y0, h[j][i + 1])
-            # 加密格点对应贴图浮点像素坐标，双线性插值取色，消除最近邻马赛克
-            tx = i * cell_px
-            ty = j * cell_px
+            # 贴图浮点像素坐标（原始像素空间），双线性插值取色
+            tx = orig_col(i) * step
+            ty = orig_row(j) * step
             r, g, b = sample_tex(sp, W, H, tx, ty)
             s = min(1.35, terrain_shade(h, i, j, GX, GY, cell_m))
             col = (min(255, int(r * s)), min(255, int(g * s)), min(255, int(b * s)))
-            push((p00, p11, p01), col)
-            push((p00, p10, p11), col)
+            push((p00, p11, p01), col, _kind="terrain")
+            push((p00, p10, p11), col, _kind="terrain")
 
     # ---- 地形裙边（四条边，做成剖面感）----
     # 裙边不做背面剔除：绕序方向随视角变化，剔除会漏掉整条边
     # 颜色统一成土色 —— 若按格取地形色，剖面会出现密集竖条纹
-    zb = zmin - APRON_M
+    # 底边逐顶点下延固定深度，跟随地形起伏；不再统一拉到全局最低，
+    # 避免后缘高差大时裙边被拉成脱离地形的悬空长条。
+    APRON_M = 12.0
     APRON_COL = (52, 45, 36)
-    for i in range(GX - 1):
-        x0, x1 = i * cell_px * px2m, (i + 1) * cell_px * px2m
 
-        push(((x0, 0.0, h[0][i]), (x1, 0.0, h[0][i + 1]), (x1, 0.0, zb)), APRON_COL, False)
-        push(((x0, 0.0, h[0][i]), (x1, 0.0, zb), (x0, 0.0, zb)), APRON_COL, False)
+    def apron_drop(z):
+        return z - APRON_M
+
+    for i in range(GX - 1):
+        x0, x1 = orig_col(i) * step * px2m, orig_col(i + 1) * step * px2m
+        zf0, zf1 = h[0][i], h[0][i + 1]
+        bf0, bf1 = apron_drop(zf0), apron_drop(zf1)
+        push(((x0, 0.0, zf0), (x1, 0.0, zf1), (x1, 0.0, bf1)), APRON_COL, False, "apron")
+        push(((x0, 0.0, zf0), (x1, 0.0, bf1), (x0, 0.0, bf0)), APRON_COL, False, "apron")
 
         yb = ey
-        push(((x1, yb, h[GY - 1][i + 1]), (x0, yb, h[GY - 1][i]), (x0, yb, zb)), APRON_COL, False)
-        push(((x1, yb, h[GY - 1][i + 1]), (x0, yb, zb), (x1, yb, zb)), APRON_COL, False)
+        zb0, zb1 = h[GY - 1][i], h[GY - 1][i + 1]
+        bb0, bb1 = apron_drop(zb0), apron_drop(zb1)
+        push(((x1, yb, zb1), (x0, yb, zb0), (x0, yb, bb0)), APRON_COL, False, "apron")
+        push(((x1, yb, zb1), (x0, yb, bb0), (x1, yb, bb1)), APRON_COL, False, "apron")
     for j in range(GY - 1):
-        y0, y1 = j * cell_px * px2m, (j + 1) * cell_px * px2m
+        y0, y1 = orig_row(j) * step * px2m, orig_row(j + 1) * step * px2m
+        zl0, zl1 = h[j][0], h[j + 1][0]
+        bl0, bl1 = apron_drop(zl0), apron_drop(zl1)
+        push(((0.0, y1, zl1), (0.0, y0, zl0), (0.0, y0, bl0)), APRON_COL, False, "apron")
+        push(((0.0, y1, zl1), (0.0, y0, bl0), (0.0, y1, bl1)), APRON_COL, False, "apron")
 
-        push(((0.0, y1, h[j + 1][0]), (0.0, y0, h[j][0]), (0.0, y0, zb)), APRON_COL, False)
-        push(((0.0, y1, h[j + 1][0]), (0.0, y0, zb), (0.0, y1, zb)), APRON_COL, False)
-
-        push(((ex, y0, h[j][GX - 1]), (ex, y1, h[j + 1][GX - 1]), (ex, y1, zb)), APRON_COL, False)
-        push(((ex, y0, h[j][GX - 1]), (ex, y1, zb), (ex, y0, zb)), APRON_COL, False)
+        zr0, zr1 = h[j][GX - 1], h[j + 1][GX - 1]
+        br0, br1 = apron_drop(zr0), apron_drop(zr1)
+        push(((ex, y0, zr0), (ex, y1, zr1), (ex, y1, br1)), APRON_COL, False, "apron")
+        push(((ex, y0, zr0), (ex, y1, br1), (ex, y0, br0)), APRON_COL, False, "apron")
 
     # ---- 建筑投影（沿光方向落到地形上，让房子"坐"实）----
     LOFF = (0.26, 0.33)   # 偏移量 = 建筑高 * 该系数，近似光方向 (0.40,0.50,-0.77)
@@ -308,16 +346,18 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
             for uu in range(N + 1):
                 wx = x0b + (x1b - x0b) * (uu / N) + ox
                 wy = y0b + (y1b - y0b) * (vv / N) + oy
-                wz = bilinear(h0, GX0, GY0,
-                              wx / px2m / step, wy / px2m / step) * z_exag + 0.35 * z_exag
+                # 高度按原始像素坐标对 h0 双线性采样，与可见地形一致，避免投影悬空
+                fi = wx / px2m / step
+                fj = wy / px2m / step
+                wz = bilinear(h0, GX0, GY0, fi, fj) * z_exag + 0.35 * z_exag
                 row.append((wx, wy, wz))
             pts.append(row)
         for vv in range(N):
             for uu in range(N):
                 a, b_ = pts[vv][uu], pts[vv][uu + 1]
                 c, d_ = pts[vv + 1][uu + 1], pts[vv + 1][uu]
-                push((a, b_, c), SHADOW)
-                push((a, c, d_), SHADOW)
+                push((a, b_, c), SHADOW, _kind="shadow")
+                push((a, c, d_), SHADOW, _kind="shadow")
 
     # ---- 建筑 ----
     LO = norm((-0.40, -0.50, 0.77))
@@ -334,8 +374,8 @@ def render_persp(meta, src, path, az_deg=-76.0, el_deg=26.0, fov_deg=33.0,
                 continue
             s = min(1.2, 0.50 + 0.58 * max(0.0, dot(norm(nrm), LO)))
             col = (min(255, int(WALL[0] * s)), min(255, int(WALL[1] * s)), min(255, int(WALL[2] * s)))
-            push((a, b_, d_), col)
-            push((b_, c, d_), col)
+            push((a, b_, d_), col, _kind="bld")
+            push((b_, c, d_), col, _kind="bld")
         # 四坡顶
         for k in range(4):
             a, b_ = hi[k], hi[(k + 1) % 4]

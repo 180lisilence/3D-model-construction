@@ -574,7 +574,7 @@ def flatten_under_buildings(h, GX, GY, step, buildings, grid_cols=None, grid_row
             for i in range(i0, i1 + 1):
                 h[j][i] = base
         # 环带平台：bbox 外扩 PAD 格内高于地基的坡脊削到地基，避免坡贴墙体
-        PAD = 4
+        PAD = 2
         for j in range(max(0, j0 - PAD), min(GY, j1 + PAD + 1)):
             for i in range(max(0, i0 - PAD), min(GX, i1 + PAD + 1)):
                 if i0 <= i <= i1 and j0 <= j <= j1:
@@ -963,6 +963,12 @@ def main():
         gx0, gy0 = GX, GY
         kept = adaptive_thin(h, GX, GY, keep=args.adaptive,
                              slope_tol=args.slope_tol)
+        # 强制保留后缘/前缘边界段：尾部行被整段抽稀后，预览网格会把
+        # 大片纹理压成横条纹，故前后各留 18 行不参与减面。
+        EDGE_KEEP = 18
+        for j in list(range(EDGE_KEEP)) + list(range(GY - EDGE_KEEP, GY)):
+            for i in range(GX):
+                kept[j][i] = True
         h, grid_rows, grid_cols = compact_grid(h, kept, GX, GY)
         GX, GY = len(grid_cols), len(grid_rows)
         kept_n = GX * GY
@@ -999,6 +1005,8 @@ def main():
         "px_to_m": round(px2m, 6),
         "extent_m": [round(W * px2m, 1), round(H * px2m, 1)],
         "grid": [GX, GY],
+        "grid_rows": grid_rows,
+        "grid_cols": grid_cols,
         "step_px": eff_step,
         "decimate": max(1, args.decimate),
         "adaptive": args.adaptive,
