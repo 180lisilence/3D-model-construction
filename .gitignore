@@ -34,3 +34,11 @@ release/
 # 编辑器/系统
 Thumbs.db
 .DS_Store
+*.user
+*.suo
+*.tmp
+*.log
+*.dmp
+*.ide/
+.vscode/
+.idea/

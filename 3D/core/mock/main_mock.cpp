@@ -673,7 +673,9 @@ int main(int argc, char** argv)
             printf("  [!] 地形为空 —— heightfield 过滤或布局有问题\n");
     }
 
+#ifdef _PHYSX_DEBUG
     DiagnoseMeshes(demo.diagnosticObjects);
+#endif
 
     // ---- 画布尺寸 ----
     int W = forcedW, H = forcedH;
