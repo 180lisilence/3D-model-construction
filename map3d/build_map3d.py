@@ -83,9 +83,9 @@ VEG_LUM = 62
 
 # 高度映射
 H_LARGE = 0.55          # 大尺度海拔系数（灰度偏离均值 -> 米）
-H_FINE = 0.40           # 细节起伏系数（突出沟壑）
+H_FINE = 0.34           # 细节起伏系数（小幅压低局部凸包，避免尖锥小包）
 BLUR_LARGE = 10         # 低分辨率图上的大尺度模糊半径
-BLUR_MID = 2.5
+BLUR_MID = 3.2          # 中尺度模糊半径：略加大，避免局部亮斑顶成小山峰
 
 # 建筑
 BLD_H_RATIO = 0.30      # 高度 = 宽度 * 该比例
@@ -941,13 +941,13 @@ def main():
     buildings = detect_buildings(px, gray, W, H, use_roi=not args.auto_roi)
     print(f"    合计 {len(buildings)} 个体块")
 
-    # 用于地形填补的 mask = 所有建筑 bbox 外扩 4px
+    # 用于地形填补的 mask = 建筑 bbox 本身（不外扩，避免把周围坡地整片填平）
     block = [[False] * W for _ in range(H)]
     for b in buildings:
         bx0, by0, bx1, by1 = b["box"]
-        for y in range(max(0, by0 - 4), min(H, by1 + 5)):
+        for y in range(max(0, by0), min(H, by1 + 1)):
             row = block[y]
-            for x in range(max(0, bx0 - 4), min(W, bx1 + 5)):
+            for x in range(max(0, bx0), min(W, bx1 + 1)):
                 row[x] = True
 
     print("\n[4] 高度场（先剔除屋顶再算，避免房子隆起成山）")
