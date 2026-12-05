@@ -98,4 +98,19 @@ namespace mockscene
         fclose(f);
         return c;
     }
+
+    // 读取 exe 同目录下的 scene.ini（与 BuildDemo 同源）；找不到时回落到默认值。
+    // 供相机轨道等场景相关代码复用同一配置，避免房间中心在多处写死。
+    inline SceneConfig LoadConfigNearExe()
+    {
+        char ini[512];
+        if (GetModuleFileNameA(nullptr, ini, sizeof(ini)) > 0)
+        {
+            char* slash = strrchr(ini, '\\');
+            if (slash) { *(slash + 1) = '\0'; strncat_s(ini, sizeof(ini), "scene.ini", _TRUNCATE); }
+            else strcpy_s(ini, sizeof(ini), "scene.ini");
+            return LoadConfig(ini);
+        }
+        return SceneConfig();
+    }
 } // namespace mockscene

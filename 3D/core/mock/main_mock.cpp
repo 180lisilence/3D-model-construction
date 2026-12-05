@@ -62,8 +62,6 @@ using namespace physx;
 namespace
 {
     constexpr float kFov = 90.0f;             // 与 LineTrace 的判定保持一致（水平角）
-    constexpr float kRoomX = 2000.0f;         // 合成场景房间中心
-    constexpr float kRoomY = -2000.0f;
 
     const uint32_t kInk    = 0xE9F2FF;        // 主文字
     const uint32_t kDim    = 0x93A9C4;        // 次要文字
@@ -81,35 +79,35 @@ namespace
         float   fovX = kFov;
     };
 
-    CamRig MakeCamera(int preset, float t)
+    CamRig MakeCamera(int preset, float t, const Vector3& center)
     {
         CamRig r;
         switch (preset)
         {
         case 1:   // 全景：东南方向、略高，房间占画面主体
-            r.eye = Vector3(kRoomX + 1150.0f, kRoomY - 1150.0f, 880.0f);
-            r.target = Vector3(kRoomX, kRoomY, 150.0f);
+            r.eye = Vector3(center.x + 1150.0f, center.y - 1150.0f, 880.0f);
+            r.target = Vector3(center.x, center.y, 150.0f);
             break;
         case 2:   // 俯视
-            r.eye = Vector3(kRoomX + 140.0f, kRoomY - 140.0f, 2650.0f);
-            r.target = Vector3(kRoomX, kRoomY, 40.0f);
+            r.eye = Vector3(center.x + 140.0f, center.y - 140.0f, 2650.0f);
+            r.target = Vector3(center.x, center.y, 40.0f);
             break;
         case 3:   // 平视：从东侧开口往里看
-            r.eye = Vector3(kRoomX + 760.0f, kRoomY - 90.0f, 205.0f);
-            r.target = Vector3(kRoomX - 200.0f, kRoomY + 60.0f, 150.0f);
+            r.eye = Vector3(center.x + 760.0f, center.y - 90.0f, 205.0f);
+            r.target = Vector3(center.x - 200.0f, center.y + 60.0f, 150.0f);
             break;
         case 4:   // 近景：从敞开的东侧看箱子（原来的对角线机位正对墙角，一条边劈在屏幕中间）
-            r.eye = Vector3(kRoomX + 760.0f, kRoomY - 150.0f, 330.0f);
-            r.target = Vector3(kRoomX + 140.0f, kRoomY - 150.0f, 185.0f);
+            r.eye = Vector3(center.x + 760.0f, center.y - 150.0f, 330.0f);
+            r.target = Vector3(center.x + 140.0f, center.y - 150.0f, 185.0f);
             break;
         default:  // 环绕（默认）：从东侧缓慢扫过，房间东面是敞开的
             {
                 const float ang = t * 0.30f;
                 const float R = 1420.0f;
-                r.eye = Vector3(kRoomX + std::cos(ang) * R,
-                                kRoomY + std::sin(ang) * R,
+                r.eye = Vector3(center.x + std::cos(ang) * R,
+                                center.y + std::sin(ang) * R,
                                 620.0f);
-                r.target = Vector3(kRoomX, kRoomY, 145.0f);
+                r.target = Vector3(center.x, center.y, 145.0f);
             }
             break;
         }
@@ -643,6 +641,10 @@ int main(int argc, char** argv)
     printf("=== PhysX Raycast Trace · HOLO OVERLAY ===\n");
     printf("构建合成 PhysX 场景...\n");
 
+    // 场景中心与 BuildDemo 同源读取 scene.ini，相机轨道据此定位，避免写死房间坐标。
+    const mockscene::SceneConfig sceneCfg = mockscene::LoadConfigNearExe();
+    const Vector3 roomCenter(sceneCfg.roomX, sceneCfg.roomY, 0.0f);
+
     auto demo = mockscene::BuildDemo();
     auto& space = mockmem::Space();
     printf("  模拟地址空间: %zu 块 / %zu 字节 / %zu 页\n",
@@ -762,7 +764,7 @@ int main(int argc, char** argv)
         if (orbit.engaged && orbitFreezeT < 0.0f) orbitFreezeT = t;
         const float camT = (orbitFreezeT >= 0.0f) ? orbitFreezeT : t;
 
-        CamRig rig = MakeCamera(preset, camT);
+        CamRig rig = MakeCamera(preset, camT, roomCenter);
         {
             float e3[3] = { rig.eye.x, rig.eye.y, rig.eye.z };
             const float p3[3] = { rig.target.x, rig.target.y, rig.target.z };

@@ -9,6 +9,10 @@ import os, json, base64, trimesh, numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE)
 
+# Three.js 版本与 CDN 前缀集中管理，升级库时只改这两处
+THREE_VERSION = "0.160.0"
+THREE_CDN = f"https://unpkg.com/three@{THREE_VERSION}"
+
 scene = trimesh.load("miramar.obj", process=False)
 
 verts_all = np.vstack([g.vertices for g in scene.geometry.values()])
@@ -81,8 +85,8 @@ HTML = r"""<!doctype html>
 Shift+拖拽：<kbd>平移</kbd>　按 <kbd>R</kbd>：复位视角</div>
 <div id="tip" id="tip">Three.js 轨道视角 · 模型已内嵌</div>
 <script type="importmap">
-{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js",
-"three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}
+{"imports":{"three":"__THREE_BUILD__",
+"three/addons/":"__THREE_ADDONS__"}}
 </script>
 <script type="module">
 import * as THREE from 'three';
@@ -164,6 +168,8 @@ addEventListener('resize',()=>{
 </body></html>"""
 
 html = HTML.replace("__MODEL_JSON__", model_json).replace("__TEX_B64__", tex_b64)
+html = html.replace("__THREE_BUILD__", f"{THREE_CDN}/build/three.module.js")
+html = html.replace("__THREE_ADDONS__", f"{THREE_CDN}/examples/jsm/")
 with open("viewer.html", "w", encoding="utf-8") as fp:
     fp.write(html)
 print("viewer.html bytes:", os.path.getsize("viewer.html"))

@@ -51,9 +51,6 @@ using namespace physx;
 
 namespace
 {
-    constexpr float kRoomX = 2000.0f;
-    constexpr float kRoomY = -2000.0f;
-
     using Clock = std::chrono::high_resolution_clock;
 
     bool ParseSize(const char* s, int& w, int& h)
@@ -72,34 +69,36 @@ namespace
     {
         Vector3 eye;
         Vector3 target;
+
         float   fovX = 74.0f;
     };
 
-    // 关键帧：{ 时间秒, 相机位置, 注视点, 水平 fov }。
-    // Catmull-Rom 在相邻关键帧之间插值，比手写推近公式更容易改轨道。
+    // 关键帧：{ 时间秒, 相对房间中心的相机位置偏移, 相对房间中心的注视点偏移, 水平 fov }。
+    // Catmull-Rom 在相邻关键帧之间插值；房间中心取自 scene.ini 配置，不在此写死。
     struct CamKey
     {
         float t;
-        Vector3 eye;
-        Vector3 target;
+        Vector3 eyeOff;
+        Vector3 targetOff;
         float fovX;
     };
 
     static const CamKey kIntroKeys[4] = {
-        { 0.00f, Vector3(kRoomX - 2130.0f, kRoomY - 2130.0f, 1000.0f), Vector3(kRoomX, kRoomY, 155.0f), 68.0f },
-        { 1.10f, Vector3(kRoomX - 1450.0f, kRoomY - 1450.0f,  760.0f), Vector3(kRoomX, kRoomY, 155.0f), 68.0f },
-        { 1.90f, Vector3(kRoomX - 1080.0f, kRoomY - 1080.0f,  620.0f), Vector3(kRoomX, kRoomY, 155.0f), 68.0f },
-        { 2.40f, Vector3(kRoomX - 1080.0f, kRoomY - 1080.0f,  580.0f), Vector3(kRoomX, kRoomY, 155.0f), 68.0f },
+        { 0.00f, Vector3(-2130.0f, -2130.0f, 1000.0f), Vector3(0.0f, 0.0f, 155.0f), 68.0f },
+        { 1.10f, Vector3(-1450.0f, -1450.0f,  760.0f), Vector3(0.0f, 0.0f, 155.0f), 68.0f },
+        { 1.90f, Vector3(-1080.0f, -1080.0f,  620.0f), Vector3(0.0f, 0.0f, 155.0f), 68.0f },
+        { 2.40f, Vector3(-1080.0f, -1080.0f,  580.0f), Vector3(0.0f, 0.0f, 155.0f), 68.0f },
     };
 
     // Catmull-Rom 段间插值；端点外推时钳到首/末关键帧。
-    CamRig MakeIntroCamera(float t)
+    // center 为场景房间中心（来自 scene.ini），偏移量叠加到中心得到世界坐标。
+    CamRig MakeIntroCamera(float t, const Vector3& center)
     {
         constexpr int K = sizeof(kIntroKeys) / sizeof(kIntroKeys[0]);
         if (t <= kIntroKeys[0].t)
-            return { kIntroKeys[0].eye, kIntroKeys[0].target, kIntroKeys[0].fovX };
+            return { center + kIntroKeys[0].eyeOff, center + kIntroKeys[0].targetOff, kIntroKeys[0].fovX };
         if (t >= kIntroKeys[K - 1].t)
-            return { kIntroKeys[K - 1].eye, kIntroKeys[K - 1].target, kIntroKeys[K - 1].fovX };
+            return { center + kIntroKeys[K - 1].eyeOff, center + kIntroKeys[K - 1].targetOff, kIntroKeys[K - 1].fovX };
 
         int i = 0;
         while (i < K - 2 && kIntroKeys[i + 1].t <= t) ++i;
@@ -122,13 +121,13 @@ namespace
 
         CamRig r;
         r.eye = Vector3(
-            cr(p0.eye.x, p1.eye.x, p2.eye.x, p3.eye.x),
-            cr(p0.eye.y, p1.eye.y, p2.eye.y, p3.eye.y),
-            cr(p0.eye.z, p1.eye.z, p2.eye.z, p3.eye.z));
+            center.x + cr(p0.eyeOff.x, p1.eyeOff.x, p2.eyeOff.x, p3.eyeOff.x),
+            center.y + cr(p0.eyeOff.y, p1.eyeOff.y, p2.eyeOff.y, p3.eyeOff.y),
+            center.z + cr(p0.eyeOff.z, p1.eyeOff.z, p2.eyeOff.z, p3.eyeOff.z));
         r.target = Vector3(
-            cr(p0.target.x, p1.target.x, p2.target.x, p3.target.x),
-            cr(p0.target.y, p1.target.y, p2.target.y, p3.target.y),
-            cr(p0.target.z, p1.target.z, p2.target.z, p3.target.z));
+            center.x + cr(p0.targetOff.x, p1.targetOff.x, p2.targetOff.x, p3.targetOff.x),
+            center.y + cr(p0.targetOff.y, p1.targetOff.y, p2.targetOff.y, p3.targetOff.y),
+            center.z + cr(p0.targetOff.z, p1.targetOff.z, p2.targetOff.z, p3.targetOff.z));
         r.fovX = cr(p0.fovX, p1.fovX, p2.fovX, p3.fovX);
         return r;
     }
@@ -428,6 +427,10 @@ int main(int argc, char** argv)
     printf("=== Aurora Launcher · 启动动画 ===\n");
     printf("构建合成 PhysX 场景...\n");
 
+    // 场景中心与 BuildDemo 同源读取 scene.ini，相机轨道据此定位，避免写死房间坐标。
+    const mockscene::SceneConfig sceneCfg = mockscene::LoadConfigNearExe();
+    const Vector3 roomCenter(sceneCfg.roomX, sceneCfg.roomY, 0.0f);
+
     auto demo = mockscene::BuildDemo();
     sceneloader::AttachDemo(demo);
 
@@ -576,7 +579,7 @@ int main(int argc, char** argv)
 
         demo.Tick(t);
 
-        const CamRig rig = MakeIntroCamera(t);
+        const CamRig rig = MakeIntroCamera(t, roomCenter);
 
     const bool portrait = ((float)W / (float)H) < 1.0f;
     CamRig rigPortrait = rig;
