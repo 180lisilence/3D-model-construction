@@ -26,6 +26,7 @@
 #include <vector>
 #include <string>
 #include <stdexcept>
+#include "util/Logger.h"
 
 namespace mockmem
 {
@@ -198,18 +199,18 @@ namespace mockmem
         size_t BlockCount() const { return blocks_.size(); }
         size_t PagesUsed() const { return pages_used_; }
 
-        // 调试：打印全部块，用于核对布局
+        // 调试：打印全部块，用于核对布局（DEBUG 级，默认不输出）
         void DumpBlocks() const
         {
-            std::printf("%-18s %-10s %-8s %s\n", "BASE", "SIZE", "PAGES", "TAG");
+            applog::Debug("BASE               SIZE       PAGES   TAG");
             for (const auto& [base, b] : blocks_)
             {
-                std::printf("0x%016llX %-10zu %-8zu %s\n",
+                applog::Debug("0x%016llX %-10zu %-8zu %s",
                     (unsigned long long)base, b.size,
                     (b.size + kPageSize - 1) / kPageSize,
                     b.tag.empty() ? "-" : b.tag.c_str());
             }
-            std::printf("total: %zu bytes in %zu blocks, %zu pages\n",
+            applog::Debug("total: %zu bytes in %zu blocks, %zu pages",
                 allocated_bytes_, blocks_.size(), pages_used_);
         }
 

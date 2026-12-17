@@ -46,6 +46,7 @@
 #include "util/VectorHelper.h"     // FMatrix / FRotator / FTransform
 #include "util/VisibleScene.h"
 #include "util/LineTrace.h"
+#include "util/Logger.h"
 
 #include <chrono>
 #include <cmath>
@@ -439,10 +440,10 @@ namespace
     // 这里绕过 pruner 直接把形状喂给 GetMeshData，看分支代码本身对不对。
     void DiagnoseMeshes(const std::vector<PrunerPayload>& objects)
     {
-        printf("\n=== 分支诊断（绕过 pruner，直接喂 GetMeshData）===\n");
+        applog::Debug("=== 分支诊断（绕过 pruner，直接喂 GetMeshData）===");
         if (objects.empty())
         {
-            printf("  没有诊断对象\n");
+            applog::Debug("  没有诊断对象");
             return;
         }
 
@@ -453,18 +454,18 @@ namespace
 
         if (meshes.empty())
         {
-            printf("  GetMeshData 没有产出任何网格\n");
+            applog::Debug("  GetMeshData 没有产出任何网格");
             return;
         }
 
         for (const auto& m : meshes)
         {
-            printf("\n  [%s] 顶点 %zu, 索引 %zu (%zu 三角形)\n",
+            applog::Debug("  [%s] 顶点 %zu, 索引 %zu (%zu 三角形)",
                 TypeName(m.Type), m.Vertices.size(), m.Indices.size(), m.Indices.size() / 3);
 
             if (m.Vertices.empty())
             {
-                printf("    [!] 顶点为空\n");
+                applog::Debug("    [!] 顶点为空");
                 continue;
             }
 
@@ -483,22 +484,22 @@ namespace
                 mn.x = std::min(mn.x, v.x); mn.y = std::min(mn.y, v.y); mn.z = std::min(mn.z, v.z);
                 mx.x = std::max(mx.x, v.x); mx.y = std::max(mx.y, v.y); mx.z = std::max(mx.z, v.z);
             }
-            printf("    去重位置数 %zu, AABB 尺寸 (%.1f, %.1f, %.1f)\n",
+            applog::Debug("    去重位置数 %zu, AABB 尺寸 (%.1f, %.1f, %.1f)",
                 uniquePos, mx.x - mn.x, mx.y - mn.y, mx.z - mn.z);
-            printf("    QueryFilter.word3 = %u（> 100 才入列，闸门在 Physx.h:1001）\n",
+            applog::Debug("    QueryFilter.word3 = %u（> 100 才入列，闸门在 Physx.h:1001）",
                 m.QueryFilterData.word3);
 
             if (uniquePos <= 1)
             {
-                printf("    [!] 全部顶点被压到同一点 —— convex 分支用了从未赋值的 ShapeData.Scale。\n");
-                printf("        Physx.h:959 读 ShapeDataItem.Scale，而 Scale 只在 triangle mesh 分支\n");
-                printf("        （Physx.h:713）被写。PxMeshScale 默认 Vector3 是 (0,0,0)，\n");
-                printf("        ScaleVal.transform() 于是把每个顶点乘成零向量。\n");
-                printf("        修法见 patch\\Physx_convex_scale.patch（3 行）。\n");
+                applog::Debug("    [!] 全部顶点被压到同一点 —— convex 分支用了从未赋值的 ShapeData.Scale。\n"
+                    "        Physx.h:959 读 ShapeDataItem.Scale，而 Scale 只在 triangle mesh 分支\n"
+                    "        （Physx.h:713）被写。PxMeshScale 默认 Vector3 是 (0,0,0)，\n"
+                    "        ScaleVal.transform() 于是把每个顶点乘成零向量。\n"
+                    "        修法见 patch\\Physx_convex_scale.patch（3 行）。");
             }
             else
             {
-                printf("    [OK] 顶点正常，box 分支可用\n");
+                applog::Debug("    [OK] 顶点正常，box 分支可用");
             }
         }
 
@@ -506,9 +507,9 @@ namespace
             const_cast<std::vector<PrunerPayload>&>(objects),
             [](const ShapeDataT& sd) { return sd.mType != PxGeometryType::eTRIANGLEMESH; },
             true);
-        printf("\n  用 LoadDynamicRigidShape 同款谓词再跑一次: 产出 %zu 个网格（预期 0）\n",
+        applog::Debug("  用 LoadDynamicRigidShape 同款谓词再跑一次: 产出 %zu 个网格（预期 0）",
             boxOnly.size());
-        printf("  → box / convex 在现有加载器里是死分支，只有直接调 GetMeshData 才会走到。\n");
+        applog::Debug("  → box / convex 在现有加载器里是死分支，只有直接调 GetMeshData 才会走到。");
     }
 
     void ExportObj(const std::vector<TriangleMeshData*>& meshes, const char* dir)
@@ -533,7 +534,7 @@ namespace
             for (size_t i = 0; i + 2 < m->Indices.size(); i += 3)
                 fprintf(f, "f %u %u %u\n", m->Indices[i] + 1, m->Indices[i + 1] + 1, m->Indices[i + 2] + 1);
             fclose(f);
-            printf("  导出 %s\n", path);
+            applog::Info("  导出 %s", path);
         }
     }
 
@@ -552,6 +553,7 @@ namespace
 int main(int argc, char** argv)
 {
     SetConsoleOutputCP(CP_UTF8);
+    applog::Init("PhysxPUBGMock");
 
     // 先声明 DPI 感知，否则 GetSystemMetrics 返回的是缩放前的逻辑像素，
     // 叠层窗口会盖不满屏幕（125% 缩放下只盖左上 1.6 屏）
@@ -584,7 +586,7 @@ int main(int argc, char** argv)
         else if (strcmp(argv[i], "--size") == 0 && i + 1 < argc)
         {
             if (!ParseSize(argv[++i], forcedW, forcedH))
-                printf("[!] --size 格式应为 1600x900，忽略\n");
+                applog::Warn("[!] --size 格式应为 1600x900，忽略");
         }
         else if (strcmp(argv[i], "--style") == 0 && i + 1 < argc)
         {
@@ -601,7 +603,7 @@ int main(int argc, char** argv)
             }
             else
             {
-                printf("[!] --style 只支持 holo / wire\n");
+                applog::Warn("[!] --style 只支持 holo / wire");
             }
         }
         else if (strcmp(argv[i], "--no-glow") == 0)
@@ -621,25 +623,25 @@ int main(int argc, char** argv)
             }
             else
             {
-                printf("[!] --look 格式应为 yaw,pitch[,dist]，例如 --look 35,10\n");
+                applog::Warn("[!] --look 格式应为 yaw,pitch[,dist]，例如 --look 35,10");
             }
         }
         else if (strcmp(argv[i], "--help") == 0)
         {
-            printf("用法:\n");
-            printf("  PhysxPUBGMock.exe                          透明叠层实时渲染\n");
-            printf("  PhysxPUBGMock.exe --style wire             纯线框（不填充面）\n");
-            printf("  PhysxPUBGMock.exe --preset 1               切视角 0..4\n");
-            printf("  PhysxPUBGMock.exe --size 1600x900          指定画布尺寸\n");
-            printf("  PhysxPUBGMock.exe --look 35,10             初始视角偏移 yaw,pitch[,dist]\n");
-            printf("  PhysxPUBGMock.exe --headless 90 out.bmp    无窗口渲染并落盘\n");
-            printf("  PhysxPUBGMock.exe --obj                    导出 OBJ\n");
+            applog::Info("用法:\n"
+                "  PhysxPUBGMock.exe                          透明叠层实时渲染\n"
+                "  PhysxPUBGMock.exe --style wire             纯线框（不填充面）\n"
+                "  PhysxPUBGMock.exe --preset 1               切视角 0..4\n"
+                "  PhysxPUBGMock.exe --size 1600x900          指定画布尺寸\n"
+                "  PhysxPUBGMock.exe --look 35,10             初始视角偏移 yaw,pitch[,dist]\n"
+                "  PhysxPUBGMock.exe --headless 90 out.bmp    无窗口渲染并落盘\n"
+                "  PhysxPUBGMock.exe --obj                    导出 OBJ");
             return 0;
         }
     }
 
-    printf("=== PhysX Raycast Trace · HOLO OVERLAY ===\n");
-    printf("构建合成 PhysX 场景...\n");
+    applog::Info("=== PhysX Raycast Trace · HOLO OVERLAY ===");
+    applog::Info("构建合成 PhysX 场景...");
 
     // 场景中心与 BuildDemo 同源读取 scene.ini，相机轨道据此定位，避免写死房间坐标。
     const mockscene::SceneConfig sceneCfg = mockscene::LoadConfigNearExe();
@@ -647,9 +649,9 @@ int main(int argc, char** argv)
 
     auto demo = mockscene::BuildDemo();
     auto& space = mockmem::Space();
-    printf("  模拟地址空间: %zu 块 / %zu 字节 / %zu 页\n",
+    applog::Info("  模拟地址空间: %zu 块 / %zu 字节 / %zu 页",
         space.BlockCount(), space.AllocatedBytes(), space.PagesUsed());
-    printf("  静态对象 %zu 个，动态对象 %zu 个\n",
+    applog::Info("  静态对象 %zu 个，动态对象 %zu 个",
         demo.staticObjects.size(), demo.dynamicObjects.size());
 
     sceneloader::AttachDemo(demo);
@@ -667,10 +669,10 @@ int main(int argc, char** argv)
         size_t tris = 0, verts = 0;
         for (auto& m : hfMeshes) { tris += m.Indices.size() / 3; verts += m.Vertices.size(); }
         stats.heightFieldMeshes = (int)hfMeshes.size();
-        printf("  地形: %zu 个网格, %zu 三角形, %zu 顶点 (%.2f ms)\n",
+        applog::Info("  地形: %zu 个网格, %zu 三角形, %zu 顶点 (%.2f ms)",
             hfMeshes.size(), tris, verts, stats.buildMs);
         if (hfMeshes.empty())
-            printf("  [!] 地形为空 —— heightfield 过滤或布局有问题\n");
+            applog::Warn("  [!] 地形为空 —— heightfield 过滤或布局有问题");
     }
 
 #ifdef _PHYSX_DEBUG
@@ -689,7 +691,7 @@ int main(int argc, char** argv)
     mockrender::Canvas canvas;
     if (!canvas.Create(W, H))
     {
-        printf("创建 %dx%d 画布失败\n", W, H);
+        applog::Error("创建 %dx%d 画布失败", W, H);
         return 1;
     }
 
@@ -706,13 +708,13 @@ int main(int argc, char** argv)
     {
         if (!overlay.Create(L"PhysX Raycast Trace - HOLO", W, H))
         {
-            printf("创建透明叠层窗口失败（转入无窗口模式）\n");
+            applog::Warn("创建透明叠层窗口失败（转入无窗口模式）");
             windowed = false;
             headlessFrames = 0;
         }
     }
 
-    printf("  画布 %dx%d，模式: %s，风格: %s\n", W, H,
+    applog::Info("  画布 %dx%d，模式: %s，风格: %s", W, H,
         windowed ? "透明叠层" : "无窗口",
         opt.fill ? "holo（面 + 线）" : "wire（纯线框）");
 
@@ -956,7 +958,7 @@ int main(int argc, char** argv)
                 {
                     if (!m) continue;
                     const auto& el = holo::EdgesOf(*m, 0.80f);
-                    printf("  [地形边] 硬边 %zu 条 / 软边 %zu 条\n",
+                    applog::Debug("  [地形边] 硬边 %zu 条 / 软边 %zu 条",
                         el.hard.size() / 2, el.soft.size() / 2);
                 }
             }
@@ -1000,14 +1002,14 @@ int main(int argc, char** argv)
             else
             {
                 canvas.SaveBMP(wpath);
-                printf("已保存: %s\n", headlessOut);
+                applog::Info("已保存: %s", headlessOut);
             }
         }
     }
 
     if (exportObj)
     {
-        printf("\n导出 OBJ...\n");
+        applog::Info("导出 OBJ...");
         std::vector<TriangleMeshData*> all = terrainMeshes;
         all.insert(all.end(), staticMeshes.begin(), staticMeshes.end());
         all.insert(all.end(), dynamicMeshes.begin(), dynamicMeshes.end());
@@ -1020,22 +1022,22 @@ int main(int argc, char** argv)
     if (prof.samples > 0)
     {
         const double n = (double)prof.samples;
-        printf("  分段耗时: 深度 %.2f / 填充 %.2f / 线 %.2f / 射线 %.2f / HUD %.2f ms\n",
+        applog::Info("  分段耗时: 深度 %.2f / 填充 %.2f / 线 %.2f / 射线 %.2f / HUD %.2f ms",
             prof.depth / n, prof.fill / n, prof.edge / n, prof.ray / n, prof.hud / n);
     }
 
-    printf("\n=== 运行统计 ===\n");
-    printf("  帧数 %d  平均 %.2f ms/帧\n", stats.frames, totalMs / (stats.frames ? stats.frames : 1));
-    printf("  静态网格 %d  动态网格 %d  地形网格 %d\n",
+    applog::Info("=== 运行统计 ===");
+    applog::Info("  帧数 %d  平均 %.2f ms/帧", stats.frames, totalMs / (stats.frames ? stats.frames : 1));
+    applog::Info("  静态网格 %d  动态网格 %d  地形网格 %d",
         stats.staticMeshes, stats.dynamicMeshes, stats.heightFieldMeshes);
-    printf("  三角形 %zu  顶点 %zu  特征边 %zu\n",
+    applog::Info("  三角形 %zu  顶点 %zu  特征边 %zu",
         stats.totalTriangles, stats.totalVertices, stats.edgeCount);
     if (stats.hit)
-        printf("  射线命中: %s  verts=%zu faces=%zu flags=0x%02X  距离 %.0f cm\n",
+        applog::Info("  射线命中: %s  verts=%zu faces=%zu flags=0x%02X  距离 %.0f cm",
             TypeName(stats.hit->Type), stats.hit->Vertices.size(),
             stats.hit->Indices.size() / 3, stats.hit->Flags, stats.hitDistance);
     else
-        printf("  射线命中: 无\n");
+        applog::Info("  射线命中: 无");
 
     return 0;
 }

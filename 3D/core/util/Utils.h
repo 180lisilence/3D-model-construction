@@ -1,8 +1,7 @@
 #pragma once
 
-#include <sstream>
 #include <cstdarg>
-#include <iostream>
+#include "Logger.h"
 
 // #define COLOR_RED     "\033[31m"
 // #define COLOR_GREEN   "\033[32m"
@@ -19,28 +18,23 @@
 #define COLOR_LBLUE   ""
 
 namespace Utils {
+    // 类型：1 = [+] 信息/统计，2/3 = [X] 错误，0 = [-] 调试。
+    // 统一收口到 applog（GUI 子系统下无控制台，不再走 std::cout）。
     inline void Log(const int& type, const char* format, ...) {
-        std::ostringstream oss;
-
-        if (type == 1) {
-            oss << COLOR_LGREEN << "[+] ";
-        }
-        else if (type == 2) {
-            oss << COLOR_RED << "[X] ";
-        }
-        else {
-            oss << COLOR_LYELLOW << "[-] ";
-        }
-
         va_list args;
         va_start(args, format);
         char buffer[256];
         std::vsnprintf(buffer, sizeof(buffer), format, args);
         va_end(args);
 
-        oss << buffer;
-        oss << COLOR_RESET;
-
-        std::cout << oss.str() << std::endl;
+        if (type == 1) {
+            applog::Info("[+] %s", buffer);
+        }
+        else if (type == 2 || type == 3) {
+            applog::Error("[X] %s", buffer);
+        }
+        else {
+            applog::Debug("[-] %s", buffer);
+        }
     }
-} 
+}

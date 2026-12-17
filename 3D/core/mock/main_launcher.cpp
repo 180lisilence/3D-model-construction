@@ -33,6 +33,7 @@
 #include "util/VectorHelper.h"
 #include "util/VisibleScene.h"
 #include "util/LineTrace.h"
+#include "util/Logger.h"
 
 #include <algorithm>
 #include <chrono>
@@ -316,6 +317,7 @@ int main(int argc, char** argv)
 {
     SetConsoleOutputCP(CP_UTF8);
     SetProcessDPIAware();
+    applog::Init("AuroraLauncher");
 
     float seconds     = 9.0f;
     bool  fullscreen  = true;
@@ -364,7 +366,7 @@ int main(int argc, char** argv)
         else if (strcmp(argv[i], "--size") == 0 && i + 1 < argc)
         {
             if (!ParseSize(argv[++i], forcedW, forcedH))
-                printf("[!] --size 格式应为 1600x900，忽略\n");
+                applog::Warn("[!] --size 格式应为 1600x900，忽略");
         }
         else if (strcmp(argv[i], "--seconds") == 0 && i + 1 < argc)
         {
@@ -409,23 +411,23 @@ int main(int argc, char** argv)
         }
         else if (strcmp(argv[i], "--help") == 0)
         {
-            printf("用法:\n");
-            printf("  AuroraLauncher.exe                        全屏启动动画（默认 9 秒）\n");
-            printf("  AuroraLauncher.exe --seconds 6            指定时长（秒）\n");
-            printf("  AuroraLauncher.exe --windowed --size 1280x720   窗口模式\n");
-            printf("  AuroraLauncher.exe --aurora 0.6           极光亮度 0..1\n");
-            printf("  AuroraLauncher.exe --aurora-speed 2       极光漂移速度\n");
-            printf("  AuroraLauncher.exe --sky <name>           天空预设: aurora / aurora-red / dusk / starfield / overcast\n");
-            printf("  AuroraLauncher.exe --no-stars             关掉星点\n");
-            printf("  AuroraLauncher.exe --style wire           纯线框\n");
-            printf("  AuroraLauncher.exe --headless 120 out.bmp 无窗口渲染并落盘\n");
-            printf("  AuroraLauncher.exe --dump-frames 180 frames 一次跑完存 180 张帧图\n");
+            applog::Info("用法:\n"
+                "  AuroraLauncher.exe                        全屏启动动画（默认 9 秒）\n"
+                "  AuroraLauncher.exe --seconds 6            指定时长（秒）\n"
+                "  AuroraLauncher.exe --windowed --size 1280x720   窗口模式\n"
+                "  AuroraLauncher.exe --aurora 0.6           极光亮度 0..1\n"
+                "  AuroraLauncher.exe --aurora-speed 2       极光漂移速度\n"
+                "  AuroraLauncher.exe --sky <name>           天空预设: aurora / aurora-red / dusk / starfield / overcast\n"
+                "  AuroraLauncher.exe --no-stars             关掉星点\n"
+                "  AuroraLauncher.exe --style wire           纯线框\n"
+                "  AuroraLauncher.exe --headless 120 out.bmp 无窗口渲染并落盘\n"
+                "  AuroraLauncher.exe --dump-frames 180 frames 一次跑完存 180 张帧图");
             return 0;
         }
     }
 
-    printf("=== Aurora Launcher · 启动动画 ===\n");
-    printf("构建合成 PhysX 场景...\n");
+    applog::Info("=== Aurora Launcher · 启动动画 ===");
+    applog::Info("构建合成 PhysX 场景...");
 
     // 场景中心与 BuildDemo 同源读取 scene.ini，相机轨道据此定位，避免写死房间坐标。
     const mockscene::SceneConfig sceneCfg = mockscene::LoadConfigNearExe();
@@ -437,7 +439,7 @@ int main(int argc, char** argv)
     // ---- 地形：一次性加载 ----
     {
         auto hfMeshes = sceneloader::LoadHeightField(demo);
-        printf("  地形网格 %zu 个\n", hfMeshes.size());
+        applog::Info("  地形网格 %zu 个", hfMeshes.size());
     }
 
     // ---- 画布 / 目标 ----
@@ -476,7 +478,7 @@ int main(int argc, char** argv)
     mockrender::Canvas canvas;
     if (!canvas.Create(W, H))
     {
-        printf("创建 %dx%d 画布失败\n", W, H);
+        applog::Error("创建 %dx%d 画布失败", W, H);
         return 1;
     }
 
@@ -492,13 +494,13 @@ int main(int argc, char** argv)
     {
         if (!window.Create(L"Aurora Launcher", W, H, fullscreen))
         {
-            printf("[!] 创建窗口失败，转入无窗口模式\n");
+            applog::Warn("[!] 创建窗口失败，转入无窗口模式");
             windowed = false;
             headlessFrames = 60;
         }
         else
         {
-            printf("  窗口 %dx%d %s\n", W, H, fullscreen ? "全屏" : "窗口化");
+            applog::Info("  窗口 %dx%d %s", W, H, fullscreen ? "全屏" : "窗口化");
         }
     }
 
@@ -506,10 +508,10 @@ int main(int argc, char** argv)
     if (dumpFrames > 0 && dumpDir)
     {
         CreateDirectoryW(L"", nullptr);  // no-op，目录在帧循环里按需建
-        printf("  帧序列导出 %d 张 -> %s\n", dumpFrames, dumpDir);
+        applog::Info("  帧序列导出 %d 张 -> %s", dumpFrames, dumpDir);
     }
 
-    printf("  画布 %dx%d  时长 %.1fs  极光 %.2f\n", W, H, seconds, auroraGain);
+    applog::Info("  画布 %dx%d  时长 %.1fs  极光 %.2f", W, H, seconds, auroraGain);
 
     // ---- 逐帧状态（原版加载器的差值缓存）----
     sceneloader::SceneState state;
@@ -737,7 +739,7 @@ int main(int argc, char** argv)
             else
             {
                 canvas.SaveBMP(wpath);
-                printf("已保存: %s\n", outBmp);
+                applog::Info("已保存: %s", outBmp);
             }
         }
 
@@ -759,6 +761,6 @@ int main(int argc, char** argv)
     }
 
     timeEndPeriod(1);
-    printf("启动动画结束（%d 帧）\n", frame);
+    applog::Info("启动动画结束（%d 帧）", frame);
     return 0;
 }
