@@ -8,11 +8,11 @@
 
 | 项 | 值 |
 |---|---|
-| 工程目录 | `E:\new-address\3-3D模型` |
+| 工程目录 | `E:\workaddress\2026.11.18-2026.11.28\3-3D模型` |
 | 远程仓库 | `https://github.com/180lisilence/3D-model-construction.git`（main） |
 | 编号 / 包名 | 15 / `com.yunlu.model3d` |
 | 中文名 / 平台 | 3D模型构建 / PC |
-| 当前版本 | versionCode 2，versionName 1.1.0 |
+| 当前版本 | versionCode 3，versionName 1.1.1 |
 
 ---
 
