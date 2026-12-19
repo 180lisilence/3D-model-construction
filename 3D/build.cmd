@@ -63,8 +63,8 @@ set "LIB=%MSVC%\lib\x64;%SDKL%\ucrt\x64;%SDKL%\um\x64"
 if not exist "%ROOT%\build" mkdir "%ROOT%\build"
 
 set CFLAGS=/nologo /std:c++20 /EHsc /O2 /utf-8 /MD /W3 /wd4996 /wd4828
-set INCS=/I "%ROOT%\core" /I "%ROOT%\core\mock" /I "%ROOT%"
-set MATHSRC="%ROOT%\core\ue4math\vector.cpp" "%ROOT%\core\ue4math\matrix.cpp" "%ROOT%\core\ue4math\quat.cpp" "%ROOT%\core\ue4math\rotator.cpp" "%ROOT%\core\ue4math\transform.cpp" "%ROOT%\core\util\VectorHelper.cpp"
+set INCS=/I "%ROOT%\core" /I "%ROOT%\core\mock" /I "%ROOT%" /I "%ROOT%\third_party\tinyobjloader"
+set MATHSRC="%ROOT%\core\ue4math\vector.cpp" "%ROOT%\core\ue4math\matrix.cpp" "%ROOT%\core\ue4math\quat.cpp" "%ROOT%\core\ue4math\rotator.cpp" "%ROOT%\core\ue4math\transform.cpp" "%ROOT%\core\util\VectorHelper.cpp" "%ROOT%\core\mock\tinyobj_impl.cpp"
 set LIBS=/link user32.lib gdi32.lib dwmapi.lib winmm.lib /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup
 
 set TARGET=%~1

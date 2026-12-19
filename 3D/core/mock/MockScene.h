@@ -32,6 +32,8 @@
 #include <cstdlib>
 #include <string>
 #include "SceneConfig.h"
+#include "ObjModel.h"
+#include "util/Logger.h"
 #include <cfloat>
 #include <cmath>
 #include <cstring>
@@ -853,6 +855,52 @@ namespace mockscene
                 PxRigidBodyFlag::eKINEMATIC, "Body_static");
 
             b.Attach(shape, body, false);
+        }
+
+        // ---------------- 外部 OBJ 模型（map3d 产物，可选加载）----------------
+        // 在 exe 旁 map3d/miramar.obj（投递包布局）或 ../map3d/（开发期）找到
+        // 就挂成一个静态 triangle mesh；找不到 / 解析失败则跳过，演示场景
+        // 行为与原来一致。OBJ 已是 Z-up，顶点直映射，不做轴交换。
+        {
+            const std::wstring wobj = objmodel::ResolveModelPathW("miramar.obj");
+            if (!wobj.empty())
+            {
+                const std::string objPath = objmodel::Narrow(wobj);
+                objmodel::Mesh om = objmodel::Load(wobj);
+                if (om.valid && !om.verts.empty())
+                {
+                    applog::Info("  OBJ 加载成功: %s  顶点 %zu 三角面 %zu 材质 %zu",
+                        objPath.c_str(), om.verts.size(), om.indices.size() / 3, om.materials.size());
+                    uint64_t objMesh = b.AddTriangleMesh(om.verts, om.indices, false, "OBJ_miramar");
+
+                    PxTriangleMeshGeometryT objGeom{};
+                    objGeom.mType = PxGeometryType::eTRIANGLEMESH;
+                    objGeom.Scale.scale = Vector3(1, 1, 1);
+                    objGeom.Scale.rotation = QuatIdentity();
+                    objGeom.mMeshFlags = 0;
+                    objGeom.mTriangleMesh = reinterpret_cast<TriangleMeshT*>(objMesh);
+
+                    uint64_t objShape = b.AddShape(
+                        PxGeometryType::eTRIANGLEMESH, &objGeom, sizeof(objGeom),
+                        MakeTransform(Vector3(0, 0, 0), QuatIdentity()),
+                        1, FilterDataT{ 0, 0, 0, 0 }, FilterDataT{ 0, 0, 0, 0 }, "OBJ_miramar");
+
+                    uint64_t objBody = b.AddBody(
+                        MakeTransform(Vector3(0, 0, 0), QuatIdentity()),
+                        MakeTransform(Vector3(0, 0, 0), QuatIdentity()),
+                        PxRigidBodyFlag::eKINEMATIC, "Body_obj");
+
+                    b.Attach(objShape, objBody, false);
+                }
+                else
+                {
+                    applog::Warn("  OBJ 加载跳过: %s", om.err.c_str());
+                }
+            }
+            else
+            {
+                applog::Info("  未找到外部 OBJ 模型 (miramar.obj)，使用内置演示场景");
+            }
         }
 
         // ---------------- 动态刚体：三个可动 triangle mesh prop ----------------

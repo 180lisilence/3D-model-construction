@@ -12,7 +12,7 @@
 | 远程仓库 | `https://github.com/180lisilence/3D-model-construction.git`（main） |
 | 编号 / 包名 | 15 / `com.yunlu.model3d` |
 | 中文名 / 平台 | 3D模型构建 / PC |
-| 当前版本 | versionCode 3，versionName 1.1.1 |
+| 当前版本 | versionCode 4，versionName 1.2.0 |
 
 ---
 

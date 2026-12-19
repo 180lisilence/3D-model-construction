@@ -3,9 +3,22 @@
 import hashlib, os, zipfile
 from pathlib import Path
 
-ROOT = Path(r"E:\workaddress\2026.11.18-2026.11.28\3-3D模型")
+ROOT = Path(__file__).resolve().parent.parent
 REL = ROOT / "release"
-OUT = REL / "15_com.yunlu.model3d_3_1.1.1-src.zip"
+
+
+def load_props():
+    raw = {}
+    for line in (ROOT / "version.properties").read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            raw[k.strip()] = v.strip()
+    return raw
+
+
+P = load_props()
+OUT = REL / f"{P['marketNo']}_{P['packageName']}_{P['versionCode']}_{P['versionName']}-src.zip"
 
 EXCLUDE_DIRS = {".git", "release", "gt-particle", ".env-setup", "__pycache__",
                 "build", "shots", "_send", ".idea", ".vscode"}
