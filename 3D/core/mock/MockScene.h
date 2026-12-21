@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <string>
 #include "SceneConfig.h"
 #include "ObjModel.h"
@@ -859,8 +860,14 @@ namespace mockscene
 
         // ---------------- 外部 OBJ 模型（map3d 产物，可选加载）----------------
         // 在 exe 旁 map3d/miramar.obj（投递包布局）或 ../map3d/（开发期）找到
-        // 就挂成一个静态 triangle mesh；找不到 / 解析失败则跳过，演示场景
+        // 就挂成静态 triangle mesh；找不到 / 解析失败则跳过，演示场景
         // 行为与原来一致。OBJ 已是 Z-up，顶点直映射，不做轴交换。
+        //
+        // 两点处理：
+        //   1) 顶点局部化到包围盒中心，世界位置交给 body 位姿（和房间 mesh
+        //      同一条链路），整体摆到房间东侧外侧地面，进入默认机位视野。
+        //   2) 按面材质分组：每种材质一个独立静态网格，tag 带材质名，渲染侧
+        //      按 tag 分图层配色，实现「按材质配色」。
         {
             const std::wstring wobj = objmodel::ResolveModelPathW("miramar.obj");
             if (!wobj.empty())
@@ -869,28 +876,96 @@ namespace mockscene
                 objmodel::Mesh om = objmodel::Load(wobj);
                 if (om.valid && !om.verts.empty())
                 {
-                    applog::Info("  OBJ 加载成功: %s  顶点 %zu 三角面 %zu 材质 %zu",
-                        objPath.c_str(), om.verts.size(), om.indices.size() / 3, om.materials.size());
-                    uint64_t objMesh = b.AddTriangleMesh(om.verts, om.indices, false, "OBJ_miramar");
+                    // 包围盒：顶点局部化的参照
+                    Vector3 mn(FLT_MAX, FLT_MAX, FLT_MAX), mx(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+                    for (const auto& v : om.verts)
+                    {
+                        mn.x = std::min(mn.x, v.x); mn.y = std::min(mn.y, v.y); mn.z = std::min(mn.z, v.z);
+                        mx.x = std::max(mx.x, v.x); mx.y = std::max(mx.y, v.y); mx.z = std::max(mx.z, v.z);
+                    }
+                    const Vector3 aabbCenter((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f, (mn.z + mx.z) * 0.5f);
+                    // 落点：房间东侧开口外、机位与房间之间的地面，底面贴 z=0
+                    // （局部底面 = mn.z - center.z）。默认环绕机位从东侧朝西看入，
+                    // 模型落在前景，避免放在机位身后导致默认视野看不到沙盘。
+                    const Vector3 bodyPos(CX + 800.0f, CY - 150.0f, aabbCenter.z - mn.z);
 
-                    PxTriangleMeshGeometryT objGeom{};
-                    objGeom.mType = PxGeometryType::eTRIANGLEMESH;
-                    objGeom.Scale.scale = Vector3(1, 1, 1);
-                    objGeom.Scale.rotation = QuatIdentity();
-                    objGeom.mMeshFlags = 0;
-                    objGeom.mTriangleMesh = reinterpret_cast<TriangleMeshT*>(objMesh);
+                    struct ObjGroup
+                    {
+                        std::vector<Vector3> verts;
+                        std::vector<uint32_t> indices;
+                        std::string matName;
+                    };
+                    std::map<int, size_t> matToGroup;
+                    std::vector<ObjGroup> groups;
+                    std::vector<std::map<uint32_t, uint32_t>> locMaps;
 
-                    uint64_t objShape = b.AddShape(
-                        PxGeometryType::eTRIANGLEMESH, &objGeom, sizeof(objGeom),
-                        MakeTransform(Vector3(0, 0, 0), QuatIdentity()),
-                        1, FilterDataT{ 0, 0, 0, 0 }, FilterDataT{ 0, 0, 0, 0 }, "OBJ_miramar");
+                    const size_t triCount = om.indices.size() / 3;
+                    for (size_t t = 0; t < triCount; ++t)
+                    {
+                        const int mat = (t < om.faceMaterial.size()) ? om.faceMaterial[t] : -1;
+                        size_t g;
+                        auto it = matToGroup.find(mat);
+                        if (it == matToGroup.end())
+                        {
+                            ObjGroup gx;
+                            gx.matName = (mat >= 0 && mat < (int)om.materials.size())
+                                         ? om.materials[mat].name : "default";
+                            g = groups.size();
+                            matToGroup[mat] = g;
+                            groups.push_back(std::move(gx));
+                            locMaps.emplace_back();
+                        }
+                        else g = it->second;
 
-                    uint64_t objBody = b.AddBody(
-                        MakeTransform(Vector3(0, 0, 0), QuatIdentity()),
-                        MakeTransform(Vector3(0, 0, 0), QuatIdentity()),
-                        PxRigidBodyFlag::eKINEMATIC, "Body_obj");
+                        auto& gg = groups[g];
+                        auto& loc = locMaps[g];
+                        for (int k = 0; k < 3; ++k)
+                        {
+                            const uint32_t vi = om.indices[t * 3 + k];
+                            auto li = loc.find(vi);
+                            uint32_t lvi;
+                            if (li == loc.end())
+                            {
+                                lvi = (uint32_t)gg.verts.size();
+                                loc[vi] = lvi;
+                                gg.verts.push_back(om.verts[vi] - aabbCenter);
+                            }
+                            else lvi = li->second;
+                            gg.indices.push_back(lvi);
+                        }
+                    }
 
-                    b.Attach(objShape, objBody, false);
+                    size_t totalTri = 0;
+                    for (auto& g : groups)
+                    {
+                        if (g.verts.empty()) continue;
+                        const std::string tag = "OBJ_" + g.matName;
+                        totalTri += g.indices.size() / 3;
+
+                        uint64_t objMesh = b.AddTriangleMesh(g.verts, g.indices, false, tag.c_str());
+
+                        PxTriangleMeshGeometryT objGeom{};
+                        objGeom.mType = PxGeometryType::eTRIANGLEMESH;
+                        objGeom.Scale.scale = Vector3(1, 1, 1);
+                        objGeom.Scale.rotation = QuatIdentity();
+                        objGeom.mMeshFlags = 0;
+                        objGeom.mTriangleMesh = reinterpret_cast<TriangleMeshT*>(objMesh);
+
+                        uint64_t objShape = b.AddShape(
+                            PxGeometryType::eTRIANGLEMESH, &objGeom, sizeof(objGeom),
+                            MakeTransform(Vector3(0, 0, 0), QuatIdentity()),
+                            1, FilterDataT{ 0, 0, 0, 0 }, FilterDataT{ 0, 0, 0, 0 }, tag.c_str());
+
+                        uint64_t objBody = b.AddBody(
+                            MakeTransform(bodyPos, QuatIdentity()),
+                            MakeTransform(Vector3(0, 0, 0), QuatIdentity()),
+                            PxRigidBodyFlag::eKINEMATIC, "Body_obj");
+
+                        b.Attach(objShape, objBody, false);
+                    }
+
+                    applog::Info("  OBJ 加载成功: %s  顶点 %zu 三角面 %zu 材质组 %zu",
+                        objPath.c_str(), om.verts.size(), totalTri, groups.size());
                 }
                 else
                 {

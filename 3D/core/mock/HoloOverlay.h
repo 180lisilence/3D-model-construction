@@ -62,6 +62,7 @@ namespace holo
         Wood,        // 木构：柱 / 梁 / 斜撑（暖木色）
         Tile,        // 瓷砖 / 顶面（冷白）
         Wall,        // 墙体（青蓝）
+        Vegetation,  // 外部 OBJ 植被面（绿，中等亮度，不复用地形的压低参数）
     };
 
     struct LayerStyle
@@ -97,6 +98,9 @@ namespace holo
         case Layer::Wall:
             // 墙保持原静态青蓝，作为兜底的建筑面
             return { soft3d::PackRGB(0x64, 0xB8, 0xFF), soft3d::PackRGB(0x12, 0x2E, 0x4A), L"墙体  wall", 1.0f, 1.0f };
+        case Layer::Vegetation:
+            // 植被面：绿色，增益介于地形与静态之间，既不淹在网里也不抢主体
+            return { soft3d::PackRGB(0x6F, 0xD8, 0x6A), soft3d::PackRGB(0x14, 0x3A, 0x16), L"植被  vegetation", 0.85f, 0.90f };
         }
         return { soft3d::PackRGB(0xC8, 0xC8, 0xC8), soft3d::PackRGB(0x20, 0x20, 0x20), L"", 1.0f, 1.0f };
     }
@@ -107,6 +111,19 @@ namespace holo
     inline Layer LayerFromTag(const std::string& tag, Layer fallback)
     {
         if (tag.empty()) return fallback;
+
+        // 外部 OBJ 模型按面材质分组：tag 形如 OBJ_veg / OBJ_wall / OBJ_roof ...
+        // 按材质名分派到既有图层，实现分材质配色。
+        if (tag.find("OBJ_") != std::string::npos)
+        {
+            if (tag.find("veg") != std::string::npos)   return Layer::Vegetation;
+            if (tag.find("roof") != std::string::npos)  return Layer::Tile;
+            if (tag.find("door") != std::string::npos)  return Layer::Dynamic;
+            if (tag.find("fence") != std::string::npos) return Layer::Wood;
+            if (tag.find("wall") != std::string::npos)  return Layer::Wall;
+            return Layer::Static;   // earth / rock / 缺省
+        }
+
         if (tag.find("post") != std::string::npos ||
             tag.find("rim") != std::string::npos ||
             tag.find("brace") != std::string::npos ||
