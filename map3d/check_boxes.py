@@ -7,6 +7,7 @@
 import argparse
 import json
 import os
+import sys
 from PIL import Image, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,8 +17,16 @@ ap.add_argument("--out", default=HERE)
 ap.add_argument("--src", default=os.path.join(HERE, "miramar_tex.png"))
 args = ap.parse_args()
 
-meta = json.load(open(os.path.join(args.out, "meta.json"), encoding="utf-8"))
-im = Image.open(args.src).convert("RGB")
+try:
+    with open(os.path.join(args.out, "meta.json"), encoding="utf-8") as f:
+        meta = json.load(f)
+    im = Image.open(args.src).convert("RGB")
+except FileNotFoundError as e:
+    print(f"[错误] 文件不存在: {e}", file=sys.stderr)
+    sys.exit(1)
+except Exception as e:
+    print(f"[错误] 加载失败: {e}", file=sys.stderr)
+    sys.exit(1)
 W, H = im.size
 d = ImageDraw.Draw(im)
 

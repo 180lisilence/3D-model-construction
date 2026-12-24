@@ -4,20 +4,38 @@
 - 几何内嵌为 JSON，避免 file:// 下 fetch GLB 被浏览器拦截。
 - 鼠标左键/右键拖拽旋转，滚轮缩放，右键平移，R 复位。
 """
-import os, json, base64, trimesh, numpy as np
+import os, json, base64, sys
+
+try:
+    import trimesh
+    import numpy as np
+except ImportError as e:
+    print(f"[错误] 缺少依赖（trimesh/numpy）: {e}", file=sys.stderr)
+    print("请先安装: pip install trimesh numpy", file=sys.stderr)
+    sys.exit(1)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE)
 
-# Three.js 版本与 CDN 前缀集中管理，升级库时只改这两处
-THREE_VERSION = "0.160.0"
-THREE_CDN = f"https://unpkg.com/three@{THREE_VERSION}"
+try:
+    scene = trimesh.load("miramar.obj", process=False)
+except Exception as e:
+    print(f"[错误] OBJ 加载失败: {e}", file=sys.stderr)
+    sys.exit(1)
 
-scene = trimesh.load("miramar.obj", process=False)
+geoms = list(scene.geometry.values())
+if not geoms:
+    print("[错误] OBJ 中没有可查看的几何体", file=sys.stderr)
+    sys.exit(1)
 
-verts_all = np.vstack([g.vertices for g in scene.geometry.values()])
+verts_all = np.vstack([g.vertices for g in geoms])
+if verts_all.size == 0:
+    print("[错误] 顶点为空", file=sys.stderr)
+    sys.exit(1)
 center = (verts_all.min(0) + verts_all.max(0)) / 2.0
-scale = (verts_all.max(0) - verts_all.min(0)).max()
+scale = float((verts_all.max(0) - verts_all.min(0)).max())
+if scale <= 1e-9:
+    scale = 1.0
 
 # 纯色组的漫反射色（取自 MTL，与离线预览一致）
 SOLID = {
@@ -36,8 +54,9 @@ for name, g in scene.geometry.items():
     v_up = np.column_stack([v[:, 0], v[:, 2], v[:, 1]]).astype(np.float32)
     f = np.asarray(g.faces, dtype=np.int32)
     uv = None
-    if g.visual.uv is not None:
-        uv = g.visual.uv.astype(np.float32)
+    visual = getattr(g, "visual", None)
+    if visual is not None and getattr(visual, "uv", None) is not None:
+        uv = visual.uv.astype(np.float32)
     grp = {
         "name": name,
         "positions": v_up.reshape(-1).tolist(),
@@ -52,15 +71,22 @@ for name, g in scene.geometry.items():
 
 model = {"groups": groups}
 model_json = json.dumps(model, separators=(",", ":"))
+# 内嵌进 <script>：转义会闭合脚本/被解析为标签的字符
+model_json = (model_json.replace("<", "\\u003c")
+                        .replace(">", "\\u003e")
+                        .replace("&", "\\u0026"))
 with open("model.json", "w", encoding="utf-8") as fp:
-    fp.write(model_json)
+    fp.write(json.dumps(model, separators=(",", ":")))
 
 print("model.json bytes:", os.path.getsize("model.json"))
 print("groups:", [(g["name"], len(g["positions"]) // 3, len(g["indices"]) // 3) for g in groups])
 
 # 贴图 base64 内嵌
-with open("miramar_tex.png", "rb") as fp:
-    tex_b64 = base64.b64encode(fp.read()).decode("ascii")
+try:
+    with open("miramar_tex.png", "rb") as fp:
+        tex_b64 = base64.b64encode(fp.read()).decode("ascii")
+except FileNotFoundError:
+    tex_b64 = ""
 
 HTML = r"""<!doctype html>
 <html lang="zh">
@@ -76,6 +102,7 @@ HTML = r"""<!doctype html>
   #hud b{font-size:14px}
   #hud kbd{background:#2c363d;border-radius:4px;padding:1px 6px;font-size:12px}
   #tip{position:fixed;right:14px;bottom:12px;color:#9fb0ba;font-size:12px;background:rgba(20,26,30,.6);padding:7px 11px;border-radius:8px}
+  #offline{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:#ffd9a8;background:rgba(60,30,20,.85);padding:12px 16px;border-radius:10px;font-size:14px}
 </style>
 </head>
 <body>
@@ -83,7 +110,8 @@ HTML = r"""<!doctype html>
 <div id="hud"><b>3D 模型 · 可交互</b><br>
 左键/右键拖拽：<kbd>旋转</kbd>　滚轮：<kbd>缩放</kbd><br>
 Shift+拖拽：<kbd>平移</kbd>　按 <kbd>R</kbd>：复位视角</div>
-<div id="tip" id="tip">Three.js 轨道视角 · 模型已内嵌</div>
+<div id="tip">Three.js 轨道视角 · 模型已内嵌</div>
+<div id="offline" hidden>Three.js 需联网从 CDN 加载，请检查网络后刷新。</div>
 <script type="importmap">
 {"imports":{"three":"__THREE_BUILD__",
 "three/addons/":"__THREE_ADDONS__"}}
@@ -164,8 +192,14 @@ addEventListener('resize',()=>{
   controls.update();
   renderer.render(scene,camera);
 })();
+window.__ok=true;
 </script>
+<script>setTimeout(()=>{if(!window.__ok)document.getElementById('offline').hidden=false;},4000);</script>
 </body></html>"""
+
+# Three.js 版本与 CDN 前缀集中管理，升级库时只改这两处
+THREE_VERSION = "0.160.0"
+THREE_CDN = f"https://unpkg.com/three@{THREE_VERSION}"
 
 html = HTML.replace("__MODEL_JSON__", model_json).replace("__TEX_B64__", tex_b64)
 html = html.replace("__THREE_BUILD__", f"{THREE_CDN}/build/three.module.js")

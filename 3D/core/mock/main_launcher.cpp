@@ -344,6 +344,18 @@ int main(int argc, char** argv)
 
     holo::DrawOptions opt = holo::DefaultOptions();
 
+    // 严格整数/浮点解析：非法输入回退默认值，避免 atoi/atof 静默归 0
+    auto ParseInt = [](const char* s, int def) -> int {
+        if (!s || !*s) return def;
+        char* end = nullptr; long v = strtol(s, &end, 10);
+        return (end == s || *end != '\0') ? def : (int)v;
+    };
+    auto ParseFloat = [](const char* s, float def) -> float {
+        if (!s || !*s) return def;
+        char* end = nullptr; double v = strtod(s, &end);
+        return (end == s || *end != '\0') ? def : (float)v;
+    };
+
     // 启动动画的背景是满屏极光，比桌面亮得多。默认的 hardAlpha=0.80 /
     // glowAlpha=0.16 是给深色桌面调的，套在极光上房子的线会被背景吃掉，
     // 看起来像"半透明的玻璃盒"。这里单独提亮一档。
@@ -355,12 +367,12 @@ int main(int argc, char** argv)
     {
         if (strcmp(argv[i], "--headless") == 0 && i + 2 < argc)
         {
-            headlessFrames = atoi(argv[++i]);
+            headlessFrames = ParseInt(argv[++i], -1);
             outBmp = argv[++i];
         }
         else if (strcmp(argv[i], "--dump-frames") == 0 && i + 2 < argc)
         {
-            dumpFrames = atoi(argv[++i]);
+            dumpFrames = ParseInt(argv[++i], -1);
             dumpDir = argv[++i];
         }
         else if (strcmp(argv[i], "--size") == 0 && i + 1 < argc)
@@ -370,7 +382,7 @@ int main(int argc, char** argv)
         }
         else if (strcmp(argv[i], "--seconds") == 0 && i + 1 < argc)
         {
-            seconds = (float)atof(argv[++i]);
+            seconds = ParseFloat(argv[++i], 9.0f);
             if (seconds < 1.0f) seconds = 1.0f;
         }
         else if (strcmp(argv[i], "--windowed") == 0)
@@ -379,15 +391,15 @@ int main(int argc, char** argv)
         }
         else if (strcmp(argv[i], "--aurora") == 0 && i + 1 < argc)
         {
-            auroraGain = (float)atof(argv[++i]);
+            auroraGain = ParseFloat(argv[++i], 0.88f);
         }
         else if (strcmp(argv[i], "--aurora-speed") == 0 && i + 1 < argc)
         {
-            auroraSpeed = (float)atof(argv[++i]);
+            auroraSpeed = ParseFloat(argv[++i], 1.00f);
         }
         else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc)
         {
-            renderScale = (float)atof(argv[++i]);
+            renderScale = ParseFloat(argv[++i], 0.833f);
             if (renderScale < 0.4f) renderScale = 0.4f;
             if (renderScale > 1.0f) renderScale = 1.0f;
         }

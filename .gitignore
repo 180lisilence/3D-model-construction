@@ -42,3 +42,6 @@ Thumbs.db
 *.ide/
 .vscode/
 .idea/
+
+# 无关未跟踪素材，不入库
+gt-particle/

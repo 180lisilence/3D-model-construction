@@ -24,19 +24,21 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <mutex>
 #include <sys/stat.h>
 #include <windows.h>
 
 namespace applog {
 
 // 成员名加前缀：ERROR / DEBUG 等可能被 Windows 头（wingdi.h / crtdbg）宏化。
-enum Level { LV_DEBUG = 0, LV_INFO = 1, LV_WARN = 2, LV_ERROR = 3 };
+// LV_OFF 高于任何实际级别，用于关闭日志。
+enum Level { LV_DEBUG = 0, LV_INFO = 1, LV_WARN = 2, LV_ERROR = 3, LV_OFF = 99 };
 
 inline CRITICAL_SECTION& LogLock()
 {
     static CRITICAL_SECTION cs;
-    static bool init = false;
-    if (!init) { InitializeCriticalSection(&cs); init = true; }
+    static std::once_flag once;
+    std::call_once(once, []() { InitializeCriticalSection(&cs); });
     return cs;
 }
 
@@ -59,6 +61,7 @@ inline const char* LevelName(Level lv)
     case LV_INFO:  return "INFO";
     case LV_WARN:  return "WARN";
     case LV_ERROR: return "ERROR";
+    case LV_OFF:   return "OFF";
     }
     return "INFO";
 }
@@ -95,10 +98,33 @@ inline std::wstring ToWide(const char* s)
     return w;
 }
 
+// 长开日志句柄（受 LogLock 保护），避免每条日志 fopen/fclose。
+inline FILE*& LogFile()
+{
+    static FILE* fp = nullptr;
+    return fp;
+}
+
+inline void CloseLogFile()
+{
+    FILE*& fp = LogFile();
+    if (fp) { fclose(fp); fp = nullptr; }
+}
+
+inline void OpenLogFile()
+{
+    FILE*& fp = LogFile();
+    if (fp) return;
+    if (!LogFilePath().empty())
+        fp = _wfopen(LogFilePath().c_str(), L"ab");   // 二进制追加：行内已是 UTF-8 字节，不再让 CRT 转码
+}
+
 // 初始化日志文件与阈值。tag 可空（空则用 exe 基名）。
 inline void Init(const char* tag)
 {
     EnterCriticalSection(&LogLock());
+
+    CloseLogFile();
 
     std::wstring dir = ExeDir() + L"\\logs";
     CreateDirectoryW(dir.c_str(), nullptr);   // 已存在则忽略
@@ -109,13 +135,14 @@ inline void Init(const char* tag)
     const char* e = getenv("MODEL3D_LOG");
     if (e && *e)
     {
-        if (!strcmp(e, "0") || !strcmp(e, "off"))            Threshold() = (Level)99;
+        if (!strcmp(e, "0") || !strcmp(e, "off"))            Threshold() = LV_OFF;
         else if (!strcmp(e, "debug"))                        Threshold() = LV_DEBUG;
         else if (!strcmp(e, "info"))                         Threshold() = LV_INFO;
         else if (!strcmp(e, "warn"))                         Threshold() = LV_WARN;
         else if (!strcmp(e, "error"))                        Threshold() = LV_ERROR;
     }
 
+    OpenLogFile();
     LeaveCriticalSection(&LogLock());
 }
 
@@ -128,9 +155,11 @@ inline void RotateIfNeeded()
     if (_wstat64(f.c_str(), &s) != 0) return;
     if (s.st_size <= 256 * 1024) return;
 
+    CloseLogFile();
     std::wstring old = f + L".1";
     DeleteFileW(old.c_str());
     MoveFileW(f.c_str(), old.c_str());
+    OpenLogFile();
 }
 
 inline void Write(Level lv, const char* fmt, va_list ap)
@@ -153,14 +182,11 @@ inline void Write(Level lv, const char* fmt, va_list ap)
     EnterCriticalSection(&LogLock());
     RotateIfNeeded();
 
-    FILE* fp = nullptr;
-    if (!LogFilePath().empty())
-        fp = _wfopen(LogFilePath().c_str(), L"ab");   // 二进制追加：行内已是 UTF-8 字节，不再让 CRT 转码
+    FILE* fp = LogFile();
     if (fp)
     {
         fputs(line, fp);
         fflush(fp);
-        fclose(fp);
     }
     LeaveCriticalSection(&LogLock());
 

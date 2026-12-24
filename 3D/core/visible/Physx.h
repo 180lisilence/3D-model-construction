@@ -13,6 +13,9 @@
 
 namespace physx
 {
+	// QueryFilterData.word3 入列闸门阈值（过滤位掩码拆分，大于该值视为有效可见网格）
+	static constexpr uint32_t kQueryWord3Gate = 100u;
+
 	enum class PxConcreteType : uint16_t
 	{
 		eUNDEFINED,
@@ -980,7 +983,9 @@ namespace physx
 						uint32_t index_idx1 = polygon.mVRef8 + j + 1;
 						uint32_t index_idx2 = polygon.mVRef8 + j + 2;
 
-						if (index_idx0 >= ShapeDataItem.ConvexIndices.size() || index_idx2 >= ShapeDataItem.ConvexIndices.size()
+						if (index_idx0 >= ShapeDataItem.ConvexIndices.size() ||
+							index_idx1 >= ShapeDataItem.ConvexIndices.size() ||
+							index_idx2 >= ShapeDataItem.ConvexIndices.size()
 							) {
 							continue;
 						}
@@ -1001,7 +1006,7 @@ namespace physx
 				MeshData.Type = PxGeometryType::eCONVEXMESH;
 				MeshData.Transform = CombinePose;
 
-				if (MeshData.QueryFilterData.word3 > 100) {
+				if (MeshData.QueryFilterData.word3 > kQueryWord3Gate) {
 					//#pragma omp critical
 					{
 						TriangleMeshDatas.push_back(MeshData);

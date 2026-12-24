@@ -20,10 +20,6 @@ static auto int64Extractor = [](const TriangleMeshData& mesh) -> uint64_t {
     return mesh.UniqueKey2;
 };
 
-static auto normal64Extractor = [](const TriangleMeshData& mesh) -> uint64_t {
-    return (uint64_t)rand();
-};
-
 static void embreeErrorFunction(void* userPtr, RTCError code, const char* str) {
     Utils::Log(0, "[DEBUG] Embree Error [%d]: %s", code, str);
 }
@@ -34,7 +30,7 @@ class VisibleScene
 public:
     using KeyExtractor = T(*)(const TriangleMeshData&);
 
-    VisibleScene(KeyExtractor keyExtractor) : 
+    VisibleScene(KeyExtractor keyExtractor) :
         getKey(keyExtractor) {
         this->device = rtcNewDevice(nullptr);
         rtcSetDeviceErrorFunction(device, embreeErrorFunction, nullptr);
@@ -46,6 +42,7 @@ public:
     }
 
     ~VisibleScene() {
+        std::lock_guard<std::mutex> lk(mtx);
         mesh_datas.clear();
         if (scene) {
             rtcReleaseScene(scene);
@@ -61,6 +58,8 @@ public:
         const vector<TriangleMeshData>& willAddMeshs,
         const set<T>& RemoveKey
     ){
+        std::lock_guard<std::mutex> lk(mtx);
+
         // remove geometry use disable
         vector<RTCGeometry> willRemoveGeometry;
         for (auto& key : RemoveKey) {
@@ -81,7 +80,7 @@ public:
                     [this, &RemoveKey](const shared_ptr<TriangleMeshData>& mesh) {
                         return RemoveKey.find(this->getKey(*mesh)) != RemoveKey.end();
                     }
-                ), 
+                ),
                 mesh_datas.end()
             );
         }
@@ -92,11 +91,24 @@ public:
             if (mesh.Vertices.size() == 0 || mesh.Indices.size() == 0) {
                 continue;
             }
+            if (mesh.Indices.size() % 3 != 0) {
+                Utils::Log(2, "Error: Indices count %zu not a multiple of 3, skip", mesh.Indices.size());
+                continue;
+            }
+
             RTCGeometry geom;
             bool should_release = false;
             uint32_t geometry_id = 0;
             auto mesh_copy = make_shared<TriangleMeshData>(mesh);
             mesh_datas.push_back(mesh_copy);
+            // 失败回滚：从 mesh_datas 摘除刚入列的副本
+            auto detach_copy = [&]() {
+                mesh_datas.erase(
+                    remove_if(mesh_datas.begin(), mesh_datas.end(),
+                        [&](const shared_ptr<TriangleMeshData>& m) { return m.get() == mesh_copy.get(); }),
+                    mesh_datas.end());
+            };
+
             if (!disabled_geometry_ids.empty()) {
                 // use disabled geometry
                 geometry_id = *disabled_geometry_ids.begin();
@@ -109,6 +121,15 @@ public:
                 should_release = true;
             }
 
+            // 回滚已复用/已创建的几何
+            auto rollback_geom = [&]() {
+                if (should_release) {
+                    rtcReleaseGeometry(geom);
+                } else {
+                    rtcDisableGeometry(geom);
+                    disabled_geometry_ids.insert(geometry_id);
+                }
+            };
 
             // set vertices buffer
             float* vertices = (float*)rtcSetNewGeometryBuffer(geom,
@@ -120,13 +141,9 @@ public:
 
             if (!vertices) {
                 Utils::Log(2, "Error: Failed to allocate vertex buffer");
-                if (should_release) {
-                    rtcReleaseGeometry(geom);
-                } else {
-                    rtcDisableGeometry(geom);
-                    disabled_geometry_ids.insert(geometry_id);
-                }
-                break;
+                rollback_geom();
+                detach_copy();
+                continue;
             }
 
             // Copie data
@@ -147,15 +164,10 @@ public:
 
             if (!indices) {
                 Utils::Log(2, "Error: Failed to allocate index buffer");
-                if (should_release) {
-                    rtcReleaseGeometry(geom);
-                } else {
-                    rtcDisableGeometry(geom);
-                    disabled_geometry_ids.insert(geometry_id);
-                }
-                break;
+                rollback_geom();
+                detach_copy();
+                continue;
             }
-
 
             // copy indices buffer
             memcpy(indices, mesh.Indices.data(), mesh.Indices.size() * sizeof(uint32_t));
@@ -169,8 +181,9 @@ public:
                 }
                 catch (...) {
                     Utils::Log(2, "Error attach geom.");
-                    rtcReleaseGeometry(geom);
-                    return;
+                    rollback_geom();
+                    detach_copy();
+                    continue;
                 }
                 rtcReleaseGeometry(geom);
             }
@@ -185,6 +198,7 @@ public:
 
     RTCRayHit Raycast(FVector& origin, FVector& target)
     {
+        std::lock_guard<std::mutex> lk(mtx);
         try {
             // define ray
             RTCRay ray;
@@ -197,6 +211,12 @@ public:
 
             // norm
             float dir_length = std::sqrt(ray.dir_x * ray.dir_x + ray.dir_y * ray.dir_y + ray.dir_z * ray.dir_z);
+            // 零距离保护：origin==target 方向向量为 0，避免除零得到 NaN/Inf
+            if (dir_length < 1e-9f) {
+                RTCRayHit rayhit;
+                rayhit.hit.geomID = RTC_INVALID_GEOMETRY_ID;
+                return rayhit;
+            }
             ray.dir_x /= dir_length;
             ray.dir_y /= dir_length;
             ray.dir_z /= dir_length;
@@ -218,9 +238,7 @@ public:
             rtcInitIntersectArguments(&intersectArgs);
             intersectArgs.context = &context;
 
-            if (this) {
-                rtcIntersect1(this->scene, &rayhit, &intersectArgs);
-            }
+            rtcIntersect1(this->scene, &rayhit, &intersectArgs);
             return rayhit;
         }
         catch (...) {
@@ -231,21 +249,23 @@ public:
         }
     }
 
-    TriangleMeshData* GetGeomeoryData(uint32_t geomId) {
+    TriangleMeshData* GetGeometryData(uint32_t geomId) {
+        std::lock_guard<std::mutex> lk(mtx);
         return (TriangleMeshData*)rtcGetGeometryUserData(rtcGetGeometry(scene, geomId));
     }
 
     vector<TriangleMeshData*> GetNearMesh(FVector Position, double RadiusSquare) const {
-       
+        std::lock_guard<std::mutex> lk(mtx);
+
         vector<TriangleMeshData*> result;
-        
+
         // 遍历所有网格数据
         for (const auto& meshData : mesh_datas) {
             // 计算网格中心点到Position的距离
             auto meshCenter = meshData->Transform.mPosition;
             Vector3 position = { Position.X, Position.Y, Position.Z };
             auto distance = (meshCenter - position).Length2DSquare();
-            
+
             // 如果在指定半径内,加入结果集
             if (distance <= RadiusSquare) {
                 result.push_back(meshData.get());
@@ -257,6 +277,7 @@ public:
 private:
     RTCDevice device;
     RTCScene  scene;
+    mutable std::mutex mtx;
     std::unordered_map<T, uint32_t, Hash> geometry_id_map = {};
     set<uint32_t> disabled_geometry_ids = {};
     vector<shared_ptr<TriangleMeshData>> mesh_datas = {};

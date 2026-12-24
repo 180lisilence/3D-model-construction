@@ -10,7 +10,11 @@ from PIL import Image, ImageFilter
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "miramar_tex.png")
 
-im = Image.open(SRC).convert("RGB")
+try:
+    im = Image.open(SRC).convert("RGB")
+except Exception as e:
+    print(f"[错误] 图片加载失败: {e}", file=sys.stderr)
+    sys.exit(1)
 W, H = im.size
 print(f"size = {W} x {H}")
 

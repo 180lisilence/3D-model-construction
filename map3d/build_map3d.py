@@ -35,6 +35,7 @@ import json
 import math
 import os
 import shutil
+import sys
 from PIL import Image, ImageFilter
 
 # --------------------------------------------------------------------------
@@ -908,6 +909,15 @@ def main():
                     help="不使用写死的聚落 ROI，全图检测建筑")
     args = ap.parse_args()
 
+    if args.cell_px <= 0:
+        ap.error("--cell-px 必须大于 0")
+    if args.cell_m <= 0:
+        ap.error("--cell-m 必须大于 0")
+    if args.step < 1:
+        ap.error("--step 必须 >= 1")
+    if args.decimate < 1:
+        ap.error("--decimate 必须 >= 1")
+
     os.makedirs(args.out, exist_ok=True)
 
     src_path = args.src
@@ -919,7 +929,14 @@ def main():
     print("build_map3d  —  从地图截图重建 3D 模型")
     print("=" * 62)
 
-    im = Image.open(src_path).convert("RGB")
+    try:
+        im = Image.open(src_path).convert("RGB")
+    except FileNotFoundError:
+        print(f"[错误] 贴图/截图不存在: {src_path}")
+        sys.exit(1)
+    except Exception as e:
+        print(f"[错误] 图片加载失败: {e}")
+        sys.exit(1)
     W, H = im.size
     px = im.load()
 
@@ -928,6 +945,10 @@ def main():
 
     if args.auto_grid:
         cell_px, vlines, hlines = auto_grid(gray, W, H)
+        if cell_px is None or cell_px <= 0:
+            print(f"[警告] 自动标定失败，回退 --cell-px={args.cell_px}")
+            cell_px = args.cell_px
+            vlines, hlines = [], []
         print(f"\n[1b] 自动标定网格：格距 {cell_px:.1f}px"
               f"（竖线 {len(vlines)} 条 / 横线 {len(hlines)} 条）")
     else:
@@ -1034,4 +1055,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:
+        print(f"[错误] {e}", file=sys.stderr)
+        sys.exit(1)

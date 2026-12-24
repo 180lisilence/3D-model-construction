@@ -3,6 +3,7 @@
 #include "Data.h"
 #include <string>
 #include <format>
+#include <mutex>
 #include "Utils.h"
 
 class MeshPatcher {
@@ -11,11 +12,15 @@ private:
     MeshPatcher() {}
 
     std::unordered_map<std::string, std::vector<uint32_t>> patch{};
-    
+
+    static std::mutex& instanceMutex() { static std::mutex m; return m; }
+
 public:
     static MeshPatcher* GetInstance() {
         if (instance == nullptr) {
-            instance = new MeshPatcher();
+            std::lock_guard<std::mutex> lk(instanceMutex());
+            if (instance == nullptr) {
+                instance = new MeshPatcher();
 
             // Patch the mesh
 
@@ -278,6 +283,7 @@ public:
 796, 700, 702, 701, 702, 700, 817, 702, 701, 817, 498, 499, 499, 702, 817, 818, 817, 701
                 }
             });
+            }
         }
         return instance;
     }
@@ -286,8 +292,20 @@ public:
         std::string keyStr = std::format("{}_{}", mesh.Vertices.size(), mesh.Indices.size());
 
         if (auto it = patch.find(keyStr); it != patch.end()) {
-            Utils::Log(1, "Patching mesh indices for key: %s", keyStr.c_str());
-            mesh.Indices = it->second;
+            const auto& patched = it->second;
+            // 校验补丁索引数量一致且索引不越界，避免误打补丁破坏几何
+            bool ok = (patched.size() == mesh.Indices.size());
+            if (ok) {
+                for (uint32_t idx : patched) {
+                    if (idx >= mesh.Vertices.size()) { ok = false; break; }
+                }
+            }
+            if (ok) {
+                Utils::Log(1, "Patching mesh indices for key: %s", keyStr.c_str());
+                mesh.Indices = patched;
+            } else {
+                Utils::Log(2, "Patch rejected for key %s: size/vertex mismatch", keyStr.c_str());
+            }
         }
     }
 

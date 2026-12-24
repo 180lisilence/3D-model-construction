@@ -60,21 +60,21 @@ namespace LineTrace
         if (dynamicRayHit.hit.geomID != RTC_INVALID_GEOMETRY_ID) {
             if (dynamicRayHit.ray.tfar < minDist) {
                 minDist = dynamicRayHit.ray.tfar;
-                result = GameData.DynamicLoadScene->GetGeomeoryData(dynamicRayHit.hit.geomID);
+                result = GameData.DynamicLoadScene->GetGeometryData(dynamicRayHit.hit.geomID);
             }
         }
         
         if (heightFieldRayHit.hit.geomID != RTC_INVALID_GEOMETRY_ID) {
             if (heightFieldRayHit.ray.tfar < minDist) {
                 minDist = heightFieldRayHit.ray.tfar;
-                result = GameData.HeightFieldScene->GetGeomeoryData(heightFieldRayHit.hit.geomID);
+                result = GameData.HeightFieldScene->GetGeometryData(heightFieldRayHit.hit.geomID);
             }
         }
         
         if (globalSceneRayHit.hit.geomID != RTC_INVALID_GEOMETRY_ID) {
             if (globalSceneRayHit.ray.tfar < minDist) {
                 minDist = globalSceneRayHit.ray.tfar;
-                result = GameData.DynamicRigidScene->GetGeomeoryData(globalSceneRayHit.hit.geomID);
+                result = GameData.DynamicRigidScene->GetGeometryData(globalSceneRayHit.hit.geomID);
             }
         }
         

@@ -6,6 +6,8 @@
   * 三角面退化（三点共线 / 面积为 0）
   * 法线方向是否朝外（地形应朝 +Z）
   * 包围盒
+
+退出码：0=通过；1=存在问题或文件损坏/无法解析。
 """
 import math
 import os
@@ -20,28 +22,39 @@ groups = {}
 cur_mat = None
 cur_faces = None
 
-with open(path, encoding="utf-8") as f:
-    for ln, line in enumerate(f, 1):
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        t = line.split()
-        if t[0] == "v":
-            verts.append((float(t[1]), float(t[2]), float(t[3])))
-        elif t[0] == "vt":
-            uvs.append((float(t[1]), float(t[2])))
-        elif t[0] == "usemtl":
-            cur_mat = t[1]
-            groups.setdefault(cur_mat, [])
-            cur_faces = groups[cur_mat]
-        elif t[0] == "f":
-            idx = []
-            for tok in t[1:]:
-                idx.append(int(tok.split("/")[0]))
-            if cur_faces is None:
-                groups.setdefault("_default", [])
-                cur_faces = groups["_default"]
-            cur_faces.append(idx)
+try:
+    with open(path, encoding="utf-8") as f:
+        for ln, line in enumerate(f, 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            t = line.split()
+            if t[0] == "v":
+                verts.append((float(t[1]), float(t[2]), float(t[3])))
+            elif t[0] == "vt":
+                uvs.append((float(t[1]), float(t[2])))
+            elif t[0] == "usemtl":
+                cur_mat = t[1]
+                groups.setdefault(cur_mat, [])
+                cur_faces = groups[cur_mat]
+            elif t[0] == "f":
+                idx = []
+                for tok in t[1:]:
+                    idx.append(int(tok.split("/")[0]))
+                if cur_faces is None:
+                    groups.setdefault("_default", [])
+                    cur_faces = groups["_default"]
+                cur_faces.append(idx)
+except FileNotFoundError:
+    print(f"[错误] 文件不存在: {path}")
+    sys.exit(1)
+except (ValueError, IndexError) as e:
+    print(f"[错误] OBJ 解析失败: {e}")
+    sys.exit(1)
+
+if not verts:
+    print(f"[错误] 没有顶点: {path}")
+    sys.exit(1)
 
 print(f"文件 {path}")
 print(f"  顶点 v  : {len(verts)}")
@@ -107,3 +120,4 @@ ok = (bad == 0 and deg == 0
       and orient.get("earth", (0, 1, 0))[1] == 0    # 地形不能翻面
       and orient.get("roof", (0, 0, 0))[1] == 0)    # 屋顶不能朝下
 print(f"\n结论: {'通过' if ok else '存在问题'}")
+sys.exit(0 if ok else 1)

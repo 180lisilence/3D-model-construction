@@ -38,6 +38,7 @@
 #include <cfloat>
 #include <vector>
 #include <algorithm>
+#include <mutex>
 #include <unordered_map>
 
 // ---------------------------------------------------------------------------
@@ -199,6 +200,12 @@ namespace mockembree
     {
         static std::unordered_map<unsigned int, GeomHandle> t;
         return t;
+    }
+
+    inline std::mutex& tableMutex()
+    {
+        static std::mutex m;
+        return m;
     }
 
     inline unsigned int& handleNext()
@@ -446,6 +453,7 @@ inline void rtcCommitScene(RTCScene scene)
 
 inline RTCGeometry rtcNewGeometry(RTCDevice /*device*/, RTCGeometryType /*type*/)
 {
+    std::lock_guard<std::mutex> lk(mockembree::tableMutex());
     unsigned int id = mockembree::handleNext()++;
     auto& h = mockembree::handleTable()[id];
     h = mockembree::GeomHandle{};
@@ -455,6 +463,7 @@ inline RTCGeometry rtcNewGeometry(RTCDevice /*device*/, RTCGeometryType /*type*/
 
 inline void rtcReleaseGeometry(RTCGeometry geom)
 {
+    std::lock_guard<std::mutex> lk(mockembree::tableMutex());
     auto* h = mockembree::resolveHandle(geom);
     if (!h) return;
     mockembree::handleTable().erase((unsigned int)geom);
@@ -525,6 +534,7 @@ inline void rtcCommitGeometry(RTCGeometry /*geom*/) {}
 
 inline unsigned int rtcAttachGeometry(RTCScene scene, RTCGeometry geom)
 {
+    std::lock_guard<std::mutex> lk(mockembree::tableMutex());
     auto* s = MOCK_SCN(scene);
     auto* h = mockembree::resolveHandle(geom);
     if (!s || !h) return RTC_INVALID_GEOMETRY_ID;
@@ -617,9 +627,10 @@ inline void rtcIntersect1(RTCScene scene, RTCRayHit* rayhit, RTCIntersectArgumen
     unsigned int bestPrim = 0;
     float bestU = 0.0f, bestV = 0.0f;
 
-    int stack[256];
+    std::vector<int> stack;
+    stack.reserve(256);
     int sp = 0;
-    stack[sp++] = 0;
+    stack.push_back(0);
 
     while (sp > 0)
     {
@@ -640,10 +651,10 @@ inline void rtcIntersect1(RTCScene scene, RTCRayHit* rayhit, RTCIntersectArgumen
                 }
             }
         }
-        else if (sp + 2 <= 256)
+        else
         {
-            if (n.left >= 0) stack[sp++] = n.left;
-            if (n.right >= 0) stack[sp++] = n.right;
+            if (n.left >= 0) { stack.push_back(n.left); ++sp; }
+            if (n.right >= 0) { stack.push_back(n.right); ++sp; }
         }
     }
 

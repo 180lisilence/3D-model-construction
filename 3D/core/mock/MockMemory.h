@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
+#include <mutex>
 #include <map>
 #include <vector>
 #include <string>
@@ -41,11 +42,13 @@ namespace mockmem
             // 模拟 64 位用户态地址空间起点，留足间隙让野指针明显出错
             next_ = 0x000001E4'00000000ull;
             allocated_bytes_ = 0;
+            pages_used_ = 0;
         }
 
         // ---- 分配 ----
         uint64_t Alloc(size_t bytes, const char* tag = nullptr)
         {
+            std::lock_guard<std::mutex> lk(mtx);
             if (bytes == 0) bytes = 1;
 
             uint64_t base = next_;
@@ -76,15 +79,18 @@ namespace mockmem
         // 释放（仅用于模拟 shape 被销毁）
         void Free(uint64_t addr)
         {
+            std::lock_guard<std::mutex> lk(mtx);
             auto it = blocks_.find(addr);
             if (it == blocks_.end()) return;
             allocated_bytes_ -= it->second.size;
+            pages_used_ -= (it->second.size + kPageSize - 1) / kPageSize;
             blocks_.erase(it);
         }
 
         // ---- 读写 ----
         bool Read(uint64_t addr, void* buffer, size_t size) const
         {
+            std::lock_guard<std::mutex> lk(mtx);
             if (!buffer || size == 0) return false;
             std::memset(buffer, 0, size);
 
@@ -140,6 +146,7 @@ namespace mockmem
 
         bool Write(uint64_t addr, const void* buffer, size_t size)
         {
+            std::lock_guard<std::mutex> lk(mtx);
             if (!buffer || size == 0) return false;
 
             uint64_t cur = addr;
@@ -195,13 +202,14 @@ namespace mockmem
         }
 
         // ---- 统计（供界面显示）----
-        size_t AllocatedBytes() const { return allocated_bytes_; }
-        size_t BlockCount() const { return blocks_.size(); }
-        size_t PagesUsed() const { return pages_used_; }
+        size_t AllocatedBytes() const { std::lock_guard<std::mutex> lk(mtx); return allocated_bytes_; }
+        size_t BlockCount() const { std::lock_guard<std::mutex> lk(mtx); return blocks_.size(); }
+        size_t PagesUsed() const { std::lock_guard<std::mutex> lk(mtx); return pages_used_; }
 
         // 调试：打印全部块，用于核对布局（DEBUG 级，默认不输出）
         void DumpBlocks() const
         {
+            std::lock_guard<std::mutex> lk(mtx);
             applog::Debug("BASE               SIZE       PAGES   TAG");
             for (const auto& [base, b] : blocks_)
             {
@@ -217,6 +225,7 @@ namespace mockmem
         // 按 tag 查找块基址（场景构建时用来定位）
         uint64_t FindByTag(const std::string& tag) const
         {
+            std::lock_guard<std::mutex> lk(mtx);
             for (const auto& [base, b] : blocks_)
                 if (b.tag == tag) return base;
             return 0;
@@ -231,6 +240,7 @@ namespace mockmem
             std::vector<uint8_t> data;
         };
 
+        mutable std::mutex mtx;
         std::map<uint64_t, Block> blocks_;
         uint64_t next_ = 0;
         size_t allocated_bytes_ = 0;
@@ -266,6 +276,7 @@ namespace mockmem
         // 未命中返回空串。
         const std::string& TagAt(uint64_t addr) const
         {
+            std::lock_guard<std::mutex> lk(mtx);
             static const std::string kEmpty;
             if (!addr) return kEmpty;
             auto it = FindBlock(addr);

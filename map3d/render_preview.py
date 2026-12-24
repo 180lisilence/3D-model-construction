@@ -51,9 +51,10 @@ def dot(a, b):
 
 
 def load():
-    meta = json.load(open(f"{OUT}\\meta.json", encoding="utf-8"))
+    with open(os.path.join(OUT, "meta.json"), encoding="utf-8") as f:
+        meta = json.load(f)
     # 剪贴板原图可能已被清理，回退到本目录下的贴图副本
-    src_path = SRC if os.path.exists(SRC) else f"{OUT}\\miramar_tex.png"
+    src_path = SRC if os.path.exists(SRC) else os.path.join(OUT, "miramar_tex.png")
     src = Image.open(src_path).convert("RGB")
     return meta, src
 
@@ -445,4 +446,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:
+        print(f"[错误] {e}", file=sys.stderr)
+        sys.exit(1)

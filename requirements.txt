@@ -1,0 +1,5 @@
+# 3D 建模管线 Python 依赖
+# 安装: pip install -r requirements.txt
+Pillow>=11.0.0
+numpy>=1.26.0,<3.0
+trimesh>=4.0.0

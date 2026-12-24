@@ -568,11 +568,23 @@ int main(int argc, char** argv)
 
     holo::DrawOptions opt = holo::DefaultOptions();
 
+    // 严格整数/浮点解析：非法输入回退默认值，避免 atoi/atof 静默归 0
+    auto ParseInt = [](const char* s, int def) -> int {
+        if (!s || !*s) return def;
+        char* end = nullptr; long v = strtol(s, &end, 10);
+        return (end == s || *end != '\0') ? def : (int)v;
+    };
+    auto ParseFloat = [](const char* s, float def) -> float {
+        if (!s || !*s) return def;
+        char* end = nullptr; double v = strtod(s, &end);
+        return (end == s || *end != '\0') ? def : (float)v;
+    };
+
     for (int i = 1; i < argc; i++)
     {
         if (strcmp(argv[i], "--headless") == 0 && i + 2 < argc)
         {
-            headlessFrames = atoi(argv[++i]);
+            headlessFrames = ParseInt(argv[++i], -1);
             headlessOut = argv[++i];
         }
         else if (strcmp(argv[i], "--obj") == 0)
@@ -581,7 +593,7 @@ int main(int argc, char** argv)
         }
         else if (strcmp(argv[i], "--preset") == 0 && i + 1 < argc)
         {
-            preset = atoi(argv[++i]);
+            preset = ParseInt(argv[++i], 0);
         }
         else if (strcmp(argv[i], "--size") == 0 && i + 1 < argc)
         {

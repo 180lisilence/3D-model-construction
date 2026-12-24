@@ -26,7 +26,8 @@ EXCLUDE_SUFFIX = {".pdb", ".bmp", ".pid", ".log", ".dmp", ".part", ".suo", ".use
                   ".pyc", ".tmp"}
 # 根目录纳入的文件
 ROOT_FILES = {".gitignore", ".nojekyll", "后期方向展望.md", "开发记录.md",
-              "AI开发对话总结记录.md", "index.html", "README.md", "version.properties"}
+              "AI开发对话总结记录.md", "index.html", "README.md", "version.properties",
+              "requirements.txt"}
 # 纳入的顶层目录
 INCLUDE_DIRS = ["3D", "map3d", "tools"]
 # map3d 下排除的产物文件名
