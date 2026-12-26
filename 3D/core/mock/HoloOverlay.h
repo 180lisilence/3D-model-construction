@@ -30,10 +30,10 @@
 // 这样叠层和独立窗口两套渲染的视角完全一致，可以对拍。
 // ============================================================================
 
-#include "WinPre.h"
+#include "mock/WinPre.h"
 
-#include "MockRender.h"      // Canvas / OverlayWindow（DIB + UpdateLayeredWindow）
-#include "SoftRender.h"      // soft3d::Camera / Tri / ClipNear / 颜色工具
+#include "mock/MockRender.h"      // Canvas / OverlayWindow（DIB + UpdateLayeredWindow）
+#include "mock/SoftRender.h"      // soft3d::Camera / Tri / ClipNear / 颜色工具
 #include "util/Data.h"       // TriangleMeshData
 
 #include <algorithm>

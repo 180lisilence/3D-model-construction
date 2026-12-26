@@ -1,9 +1,9 @@
 #ifndef PHYSX_H
 #define PHYSX_H
-#include "../util/Utils.h"
-#include "../util/MeshPatcher.h"
-#include "../util/Data.h"
-#include "../math/math.h"
+#include "util/Utils.h"
+#include "util/MeshPatcher.h"
+#include "util/Data.h"
+#include "math/math.h"
 
 #include <numeric>
 #include <set>

@@ -1,7 +1,20 @@
 #pragma once
-#include <DMALibrary/Memory/Memory.h>
-#include "./Data.h"
-#include "./VisibleScene.h"
+
+// 显式数学依赖：本文件只使用 FVector/FRotator、cos/sin 与 M_PI，不使用 DMALibrary
+// 的 mem。此前的 <DMALibrary/Memory/Memory.h> 是多余传递包含（util→mock 反向边），
+// 已移除；M_PI 用 _USE_MATH_DEFINES + 兜底宏保证与包含顺序无关。
+#ifndef _USE_MATH_DEFINES
+#define _USE_MATH_DEFINES
+#endif
+#include <cmath>
+#include <cfloat>
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+#include "math/math.h"
+#include "util/Data.h"
+#include "util/VisibleScene.h"
 
 namespace LineTrace
 {

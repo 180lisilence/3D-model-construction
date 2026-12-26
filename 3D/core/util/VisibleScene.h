@@ -1,15 +1,25 @@
 #pragma once
 #include <embree4/rtcore.h>
 #include <embree4/rtcore_ray.h>
+
+// 显式依赖（IWYU）：本头只使用 Embree、标准库与 core 的数据/数学/日志契约，
+// 不再 include visible/Physx.h —— 此前该包含是多余传递依赖，构成 util↔visible 模块环。
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <memory>
 #include <mutex>
+#include <set>
+#include <unordered_map>
 #include <vector>
-#include "math.h"
-#include "../visible/Physx.h"
-#include "./Utils.h"
+
+#include "math/math.h"
+#include "util/Data.h"
+#include "util/Utils.h"
 
 namespace Physics {
 
-using namespace physx;
 using namespace std;
 
 static auto prunerPayloadExtractor = [](const TriangleMeshData& mesh) -> PrunerPayload {

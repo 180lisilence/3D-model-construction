@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
-#include "../math/math.h"
+#include "math/math.h"
 
 namespace Physics {
 	template<typename T, typename Hash>
@@ -127,7 +127,7 @@ struct TriangleMeshData
 
 struct FGameData {
 	uint64_t GameBase;
-	DWORD PID;
+	uint32_t PID; // 原 DWORD（WinAPI 即 uint32_t）；去 windows.h 隐式依赖，Data.h 可独立编译
 	uint64_t PhysxInstancePtr;
 	FVector WorldOriginLocation;
 	FVector CameraLocation;

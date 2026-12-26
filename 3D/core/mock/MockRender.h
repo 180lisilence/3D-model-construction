@@ -20,7 +20,7 @@
 // AlphaFix()：把「alpha==0 但 rgb!=0」的像素补成不透明。
 // ============================================================================
 
-#include "WinPre.h"
+#include "mock/WinPre.h"
 
 #include <cstdio>
 #include <cstdlib>

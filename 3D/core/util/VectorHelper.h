@@ -1,8 +1,8 @@
 #pragma once
-#include "../ue4math/vector.h"
-#include "../ue4math/matrix.h"
-#include "../ue4math/rotator.h"
-#include "../ue4math/transform.h"
+#include "ue4math/vector.h"
+#include "ue4math/matrix.h"
+#include "ue4math/rotator.h"
+#include "ue4math/transform.h"
 #include <cmath>
 
 class VectorHelper

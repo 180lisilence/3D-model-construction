@@ -29,7 +29,7 @@
 //    亮度，反而让结构更易读 —— 也是这类技术可视化该有的质感。
 // ============================================================================
 
-#include "WinPre.h"
+#include "mock/WinPre.h"
 #include "math/math.h"
 
 #include <algorithm>

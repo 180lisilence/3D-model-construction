@@ -3,38 +3,18 @@
 import os
 import sys
 
-try:
-    import trimesh
-    import numpy as np
-except ImportError as e:
-    print(f"[错误] 缺少依赖（trimesh/numpy）: {e}", file=sys.stderr)
-    print("请先安装: pip install trimesh numpy", file=sys.stderr)
-    sys.exit(1)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-os.chdir(HERE)
+common.require_trimesh()
+common.setup_workdir()
 
-try:
-    scene = trimesh.load("miramar.obj", process=False)
-except Exception as e:
-    print(f"[错误] OBJ 加载失败: {e}", file=sys.stderr)
-    sys.exit(1)
-
-geoms = list(scene.geometry.values())
-if not geoms:
-    print("[错误] OBJ 中没有可导出的几何体", file=sys.stderr)
-    sys.exit(1)
+scene = common.load_scene()
+geoms = common.get_geoms(scene, "OBJ 中没有可导出的几何体")
 
 # 统一把模型放到以中心为原点、按高度归一化，方便查看器自动取景
-verts_all = np.vstack([g.vertices for g in geoms])
-if verts_all.size == 0:
-    print("[错误] 顶点为空", file=sys.stderr)
-    sys.exit(1)
-
-center = (verts_all.min(0) + verts_all.max(0)) / 2.0
-scale = float((verts_all.max(0) - verts_all.min(0)).max())
-if scale <= 1e-9:
-    scale = 1.0  # 零尺寸模型避免除零
+verts_all = common.all_vertices(geoms, "顶点为空")
+center, scale = common.center_scale(verts_all)
 
 for name, g in scene.geometry.items():
     g.vertices = (g.vertices - center) / scale

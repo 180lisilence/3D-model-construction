@@ -22,18 +22,18 @@
 //   圆桶       convex mesh（会暴露 GetMeshData 的 Scale 未初始化问题）
 // ============================================================================
 
-#include "MockMemory.h"
-#include "WinPre.h"
-#include "../visible/Physx.h"
-#include "../util/Data.h"
+#include "mock/MockMemory.h"
+#include "mock/WinPre.h"
+#include "visible/Physx.h"
+#include "util/Data.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <string>
-#include "SceneConfig.h"
-#include "ObjModel.h"
+#include "mock/SceneConfig.h"
+#include "mock/ObjModel.h"
 #include "util/Logger.h"
 #include <cfloat>
 #include <cmath>

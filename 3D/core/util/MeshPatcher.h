@@ -1,10 +1,10 @@
 #pragma once
 
-#include "Data.h"
+#include "util/Data.h"
 #include <string>
 #include <format>
 #include <mutex>
-#include "Utils.h"
+#include "util/Utils.h"
 
 class MeshPatcher {
 private:

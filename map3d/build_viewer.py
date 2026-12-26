@@ -6,36 +6,17 @@
 """
 import os, json, base64, sys
 
-try:
-    import trimesh
-    import numpy as np
-except ImportError as e:
-    print(f"[错误] 缺少依赖（trimesh/numpy）: {e}", file=sys.stderr)
-    print("请先安装: pip install trimesh numpy", file=sys.stderr)
-    sys.exit(1)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-os.chdir(HERE)
+trimesh, np = common.require_trimesh()
+common.setup_workdir()
 
-try:
-    scene = trimesh.load("miramar.obj", process=False)
-except Exception as e:
-    print(f"[错误] OBJ 加载失败: {e}", file=sys.stderr)
-    sys.exit(1)
+scene = common.load_scene()
+geoms = common.get_geoms(scene, "OBJ 中没有可查看的几何体")
 
-geoms = list(scene.geometry.values())
-if not geoms:
-    print("[错误] OBJ 中没有可查看的几何体", file=sys.stderr)
-    sys.exit(1)
-
-verts_all = np.vstack([g.vertices for g in geoms])
-if verts_all.size == 0:
-    print("[错误] 顶点为空", file=sys.stderr)
-    sys.exit(1)
-center = (verts_all.min(0) + verts_all.max(0)) / 2.0
-scale = float((verts_all.max(0) - verts_all.min(0)).max())
-if scale <= 1e-9:
-    scale = 1.0
+verts_all = common.all_vertices(geoms, "顶点为空")
+center, scale = common.center_scale(verts_all)
 
 # 纯色组的漫反射色（取自 MTL，与离线预览一致）
 SOLID = {

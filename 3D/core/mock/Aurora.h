@@ -27,7 +27,7 @@
 // sin 只在外层每列算一次（1920 列 ≈ 0.3ms）。
 // ============================================================================
 
-#include "HoloOverlay.h"
+#include "mock/HoloOverlay.h"
 
 #include <cmath>
 #include <cstdint>
